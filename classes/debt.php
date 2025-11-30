@@ -39,12 +39,12 @@ class debt
     private $type;
 
     /**
-     * Constructor
+     * Initializing debt parameters
      *
      * @param string $amount The debt amount
      * @param string $type Type of debt update.
      */
-    public function __construct(string $amount, string $type)
+    public function create_debt(string $amount, string $type): void
     {
         $this->amount = (float)$amount;
         $this->type = $type;
@@ -56,7 +56,7 @@ class debt
      * @param int $userid The id of user
      * @return bool True/False
      */
-    public function update(int $userid)
+    public function update(int $userid): bool
     {
         global $DB;
         try {
@@ -80,5 +80,22 @@ class debt
             return false;
         }
         return true;
+    }
+
+    /**
+     * Gets debt status of one user
+     *
+     * @param int $userid The id of user
+     * @return bool True/False
+     */
+    public function is_debtor(int $userid): bool
+    {
+        global $DB;
+        $has_debt = $DB->get_record('local_debt', array('userid' => $userid));
+        if($has_debt) {
+            return true;
+        } else {
+            return false;
+        }
     }
 }

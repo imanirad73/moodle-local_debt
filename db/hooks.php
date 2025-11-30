@@ -30,4 +30,9 @@ $callbacks = [
         'callback' => [\local_debt\local\hooks\extend_bulk_user_actions::class, 'callback'],
         'priority' => 0,
     ],
+    [
+        'hook' => core\hook\output\before_http_headers::class,
+        'callback' => [\local_debt\local\hooks\access_guard::class, 'callback'],
+        'priority' => 9999,
+    ]
 ];

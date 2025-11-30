@@ -37,8 +37,9 @@ if($bulk) {
     } else if ($fromform = $form->get_data()) {
 
         if(!empty($users = $SESSION->bulk_users)) {
+            $debt = new \local_debt\debt();
+            $debt->create_debt($fromform->amount, $fromform->update);
             foreach($users as $userid) {
-                $debt = new \local_debt\debt($fromform->amount, $fromform->update);
                 $debt->update(intval($userid));
             }
             \core\notification::success(get_string('debtsuccessbulk', 'local_debt'));

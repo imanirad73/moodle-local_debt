@@ -38,3 +38,4 @@ $string['amount_empty'] = 'Amount field is required!';
 $string['resetconfirm'] = 'Add debts';
 $string['invalid_update'] = 'The Update field is not valid!';
 $string['invalid_amount'] = 'The Amount field is not valid!';
+$string['debtor_msg'] = 'You owe X Dollars, please contact support or make a payment online.';
