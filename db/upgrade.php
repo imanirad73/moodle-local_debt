@@ -1,5 +1,5 @@
 <?php
-// This file is part of Moodle - http://moodle.org/
+// This file is part of Moodle - https://moodle.org/
 //
 // Moodle is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -12,18 +12,136 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
+ * Upgrade steps for local_debt.
  *
  * @package    local_debt
- * @copyright  2025 Ali Imani rad <airid73@gmail.com>
- * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @copyright  2025 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
+ * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-defined('MOODLE_INTERNAL') || die();
+/**
+ * Upgrade the plugin database.
+ *
+ * @param int $oldversion The version we are upgrading from.
+ * @return bool
+ */
+function xmldb_local_debt_upgrade($oldversion) {
+    global $DB;
 
-function xmldb_local_debt_upgrade ($oldversion)
-{
+    $dbman = $DB->get_manager();
+
+    if ($oldversion < 2026121300) {
+        // The development versions stored one float amount per user without currency or history.
+        $table = new xmldb_table('local_debt');
+
+        $key = new xmldb_key('userid', XMLDB_KEY_FOREIGN_UNIQUE, ['userid'], 'user', ['id']);
+        $dbman->drop_key($table, $key);
+
+        $field = new xmldb_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, 'USD', 'userid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+        $field = new xmldb_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0', 'currency');
+        $dbman->change_field_type($table, $field);
+        $dbman->change_field_default($table, $field);
+
+        $fields = [
+            new xmldb_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'amount'),
+            new xmldb_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'timecreated'),
+            new xmldb_field('usermodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'timemodified'),
+        ];
+        foreach ($fields as $field) {
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+
+        // The default value was only needed to fill existing rows.
+        $field = new xmldb_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null, 'userid');
+        $dbman->change_field_default($table, $field);
+
+        $key = new xmldb_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $dbman->add_key($table, $key);
+        $key = new xmldb_key('usermodified', XMLDB_KEY_FOREIGN, ['usermodified'], 'user', ['id']);
+        $dbman->add_key($table, $key);
+        $index = new xmldb_index('userid-currency', XMLDB_INDEX_UNIQUE, ['userid', 'currency']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        // Ledger table.
+        $table = new xmldb_table('local_debt_txn');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('type', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('balance', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('note', XMLDB_TYPE_TEXT, null, null, null, null, null);
+        $table->add_field('paymentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('usermodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_key('usermodified', XMLDB_KEY_FOREIGN, ['usermodified'], 'user', ['id']);
+        $table->add_key('paymentid', XMLDB_KEY_FOREIGN, ['paymentid'], 'payments', ['id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        // Online payment requests.
+        $table = new xmldb_table('local_debt_payreq');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('status', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('paymentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_key('paymentid', XMLDB_KEY_FOREIGN, ['paymentid'], 'payments', ['id']);
+        $table->add_index('status-timecreated', XMLDB_INDEX_NOTUNIQUE, ['status', 'timecreated']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        // Imported balances get the configured currency (USD when none is set), no negative amounts,
+        // and one ledger entry each. Re-running this step does not duplicate the ledger entries.
+        $currency = (string) get_config('local_debt', 'currency');
+        if (!preg_match('/^[A-Z]{3}$/', $currency)) {
+            $currency = 'USD';
+        }
+        $now = time();
+        $DB->execute('UPDATE {local_debt} SET amount = 0 WHERE amount < 0');
+        $DB->execute(
+            'UPDATE {local_debt} SET currency = ?, timecreated = ?, timemodified = ? WHERE timecreated = 0',
+            [$currency, $now, $now]
+        );
+        $rs = $DB->get_recordset_select('local_debt', 'amount > 0');
+        foreach ($rs as $debt) {
+            if ($DB->record_exists('local_debt_txn', ['userid' => $debt->userid, 'currency' => $debt->currency])) {
+                continue;
+            }
+            $DB->insert_record('local_debt_txn', (object) [
+                'userid' => $debt->userid,
+                'currency' => $debt->currency,
+                'type' => 'set',
+                'amount' => $debt->amount,
+                'balance' => $debt->amount,
+                'note' => '',
+                'usermodified' => 0,
+                'timecreated' => $now,
+            ]);
+        }
+        $rs->close();
+
+        upgrade_plugin_savepoint(true, 2026121300, 'local', 'debt');
+    }
+
     return true;
 }

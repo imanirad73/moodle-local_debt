@@ -1,5 +1,5 @@
 <?php
-// This file is part of Moodle - http://moodle.org/
+// This file is part of Moodle - https://moodle.org/
 //
 // Moodle is free software: you can redistribute it and/or modify
 // it under the terms of the GNU General Public License as published by
@@ -12,20 +12,21 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
-// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Version information
+ * Version information for local_debt.
  *
  * @package    local_debt
- * @copyright  2025 Ali Imani rad <airid73@gmail.com>
- * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @copyright  2025 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
+ * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
 defined('MOODLE_INTERNAL') || die();
 
-$plugin->version   = 2025113000;        // The current plugin version (Date: YYYYMMDDXX).
-$plugin->requires  = 2023041800;        // Requires this Moodle version.
-$plugin->component = 'local_debt';      // Full name of the plugin (used for diagnostics).
-$plugin->maturity  = MATURITY_ALPHA;
-$plugin->release   = '1.0.0.0';
+$plugin->component = 'local_debt';
+$plugin->version   = 2026121301;
+$plugin->requires  = 2024100700; // Moodle 4.5 LTS.
+$plugin->supported = [405, 503];
+$plugin->maturity  = MATURITY_BETA;
+$plugin->release   = '1.0.0';

@@ -1,0 +1,197 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+
+namespace local_debt\local;
+
+use core_payment\helper as payment_helper;
+use local_debt\manager;
+use stdClass;
+
+/**
+ * The amount a user chose to pay online. Its id is the itemid given to the payment subsystem.
+ *
+ * @package    local_debt
+ * @copyright  2026 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
+ * @license    https://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class payment_request {
+    /** @var int Waiting for payment. */
+    public const STATUS_PENDING = 0;
+
+    /** @var int Paid and applied to the balance. */
+    public const STATUS_PAID = 1;
+
+    /** @var string Payment area used with the payment subsystem. */
+    public const PAYMENTAREA = 'debt';
+
+    /**
+     * Returns the payment account set in the plugin settings.
+     *
+     * @return int Account id, 0 when none is set or it is not usable.
+     */
+    public static function get_account_id(): int {
+        $accountid = (int) get_config('local_debt', 'paymentaccount');
+        if (!$accountid) {
+            return 0;
+        }
+        try {
+            $account = new \core_payment\account($accountid);
+        } catch (\dml_missing_record_exception $e) {
+            return 0;
+        }
+        return $account->is_available() ? $accountid : 0;
+    }
+
+    /**
+     * Returns the smallest amount the user may pay at once.
+     *
+     * @param float $balance
+     * @param string $currency
+     * @return float
+     */
+    public static function get_minimum_amount(float $balance, string $currency): float {
+        if (!get_config('local_debt', 'allowpartial')) {
+            return $balance;
+        }
+        $percent = max(0, min(100, (int) get_config('local_debt', 'minpaymentpercent')));
+        $minimum = payment_helper::get_rounded_cost($balance * $percent / 100, $currency);
+        $smallest = payment_helper::get_rounded_cost(0.01, $currency) ?: 1.0;
+        return min($balance, max($minimum, $smallest));
+    }
+
+    /**
+     * Returns a pending request for this amount, creating it when needed.
+     *
+     * @param int $userid
+     * @param string $currency
+     * @param float $amount
+     * @return stdClass
+     */
+    public static function get_or_create(int $userid, string $currency, float $amount): stdClass {
+        global $DB;
+        $amount = round($amount, 5);
+        $existing = $DB->get_records('local_debt_payreq', [
+            'userid' => $userid,
+            'currency' => $currency,
+            'status' => self::STATUS_PENDING,
+        ], 'id DESC');
+        foreach ($existing as $request) {
+            if (abs((float) $request->amount - $amount) < 0.000005) {
+                return $request;
+            }
+        }
+        $now = time();
+        $request = (object) [
+            'userid' => $userid,
+            'currency' => $currency,
+            'amount' => $amount,
+            'status' => self::STATUS_PENDING,
+            'paymentid' => null,
+            'timecreated' => $now,
+            'timemodified' => $now,
+        ];
+        $request->id = $DB->insert_record('local_debt_payreq', $request);
+        return $request;
+    }
+
+    /**
+     * Returns a pending request, or throws.
+     *
+     * @param int $id
+     * @return stdClass
+     * @throws \moodle_exception
+     */
+    public static function get_pending(int $id): stdClass {
+        global $DB;
+        $request = $DB->get_record('local_debt_payreq', ['id' => $id, 'status' => self::STATUS_PENDING]);
+        if (!$request) {
+            throw new \moodle_exception('invalidpaymentrequest', 'local_debt');
+        }
+        return $request;
+    }
+
+    /**
+     * Returns the amount to charge now: the requested amount, capped by the current balance.
+     *
+     * @param stdClass $request
+     * @return float
+     */
+    public static function get_payable_amount(stdClass $request): float {
+        $balance = manager::get_balance((int) $request->userid, $request->currency);
+        return min((float) $request->amount, $balance);
+    }
+
+    /**
+     * Applies a successful payment. Safe to call more than once for the same request.
+     *
+     * @param int $id Request id.
+     * @param int $paymentid
+     * @param int $userid User who paid.
+     * @return bool
+     */
+    public static function deliver(int $id, int $paymentid, int $userid): bool {
+        global $DB;
+        // The lock makes concurrent calls for the same request (for example a gateway's return page and its
+        // server callback) wait for each other, so that the second one sees the request as paid.
+        return manager::locked('payreq_' . $id, function () use ($DB, $id, $paymentid, $userid): bool {
+            $request = $DB->get_record('local_debt_payreq', ['id' => $id]);
+            if (!$request || (int) $request->userid !== $userid) {
+                return false;
+            }
+            if ((int) $request->status === self::STATUS_PAID) {
+                return true;
+            }
+
+            // Credit what the payment subsystem recorded, which is what the gateway charged without surcharge.
+            $amount = (float) $request->amount;
+            $payment = $DB->get_record('payments', ['id' => $paymentid]);
+            if ($payment && $payment->currency === $request->currency && (float) $payment->amount > 0) {
+                $amount = (float) $payment->amount;
+            }
+
+            // The request is marked paid in the same transaction as the balance change.
+            manager::record_payment(
+                $userid,
+                $amount,
+                $request->currency,
+                $paymentid,
+                '',
+                function () use ($DB, $request, $paymentid): void {
+                    $request->status = self::STATUS_PAID;
+                    $request->paymentid = $paymentid;
+                    $request->timemodified = time();
+                    $DB->update_record('local_debt_payreq', $request);
+                }
+            );
+            return true;
+        });
+    }
+
+    /**
+     * Deletes pending requests older than the given age.
+     *
+     * @param int $maxage Seconds.
+     * @return int Number of deleted requests.
+     */
+    public static function delete_stale(int $maxage): int {
+        global $DB;
+        $select = 'status = :status AND timecreated < :before';
+        $params = ['status' => self::STATUS_PENDING, 'before' => time() - $maxage];
+        $count = $DB->count_records_select('local_debt_payreq', $select, $params);
+        $DB->delete_records_select('local_debt_payreq', $select, $params);
+        return $count;
+    }
+}

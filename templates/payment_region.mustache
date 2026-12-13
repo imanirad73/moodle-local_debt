@@ -1,0 +1,73 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_debt/payment_region
+
+    Amount to pay and the button that opens the payment gateways.
+
+    Data attributes required for JS:
+    * data-component
+    * data-paymentarea
+    * data-itemid
+    * data-cost
+    * data-description
+    * data-successurl
+
+    Context variables required for this template:
+    * cost - Amount to pay with currency
+    * itemid - Payment request id
+    * description - Description of the payment
+    * successurl - Page shown after the payment
+    * changeurl - Page to choose another amount, or null
+
+    Example context (json):
+    {
+        "cost": "$60.00",
+        "itemid": 5,
+        "description": "Outstanding balance at Example School",
+        "successurl": "https://moodlesite/local/debt/pay.php?paid=1",
+        "changeurl": "https://moodlesite/local/debt/pay.php?currency=USD"
+    }
+}}
+<div class="local_debt-payment card mb-3">
+    <div class="card-body text-center">
+        <p>{{#str}} amounttopay, local_debt {{/str}}</p>
+        <p class="h4">{{cost}}</p>
+        <button
+            class="btn btn-primary"
+            type="button"
+            id="local_debt-pay-{{uniqid}}"
+            data-action="core_payment/triggerPayment"
+            data-component="local_debt"
+            data-paymentarea="debt"
+            data-itemid="{{itemid}}"
+            data-cost="{{cost}}"
+            data-successurl="{{successurl}}"
+            data-description="{{description}}"
+        >
+            {{#str}} paynow, local_debt {{/str}}
+        </button>
+        {{#changeurl}}
+        <p class="mt-3 mb-0"><a href="{{changeurl}}">{{#str}} changeamount, local_debt {{/str}}</a></p>
+        {{/changeurl}}
+    </div>
+</div>
+{{#js}}
+    require(['core_payment/gateways_modal'], function(modal) {
+        modal.init();
+    });
+{{/js}}
