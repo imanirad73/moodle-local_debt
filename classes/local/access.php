@@ -88,6 +88,18 @@ class access {
         'core_user_update_user_preferences',
         'core_user_update_picture',
         'core_user_view_user_profile',
+        // Read-only lists shown by the blocks of the dashboard, which stays open. What they list stays blocked.
+        'core_calendar_get_action_events_by_timesort',
+        'core_calendar_get_action_events_by_courses',
+        'core_calendar_get_calendar_monthly_view',
+        'core_calendar_get_calendar_upcoming_view',
+        'core_course_get_enrolled_courses_by_timeline_classification',
+        'core_course_get_recent_courses',
+        'block_recentlyaccesseditems_get_recent_items',
+        'block_starredcourses_get_starred_courses',
+        // Interface helpers.
+        'tool_usertours_*',
+        'media_videojs_get_language',
     ];
 
     /**

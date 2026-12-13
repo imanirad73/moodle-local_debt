@@ -222,4 +222,12 @@ final class service_provider_test extends \advanced_testcase {
 
         $this->assertFalse(manager::has_debt($user->id));
     }
+
+    public function test_is_currency_payable(): void {
+        // The PayPal gateway of the account accepts USD but not IRR.
+        $this->assertTrue(payment_request::is_currency_payable('USD'));
+        $this->assertFalse(payment_request::is_currency_payable('IRR'));
+        set_config('paymentaccount', 0, 'local_debt');
+        $this->assertFalse(payment_request::is_currency_payable('USD'));
+    }
 }

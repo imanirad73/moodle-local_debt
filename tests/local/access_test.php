@@ -186,7 +186,9 @@ final class access_test extends \advanced_testcase {
             'popup notifications' => ['message_popup_get_popup_notifications', true],
             'search' => ['core_search_get_results', false],
             'course contents' => ['core_course_get_contents', false],
-            'calendar' => ['core_calendar_get_calendar_upcoming_view', false],
+            'dashboard timeline' => ['core_calendar_get_action_events_by_timesort', true],
+            'calendar events' => ['core_calendar_get_calendar_events', false],
+            'forum posts' => ['mod_forum_get_discussion_posts', false],
             'similar prefix' => ['core_paymentx_something', false],
         ];
     }

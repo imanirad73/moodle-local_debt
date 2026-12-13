@@ -56,6 +56,34 @@ class payment_request {
     }
 
     /**
+     * Whether an enabled gateway of the payment account accepts this currency.
+     *
+     * @param string $currency
+     * @return bool
+     */
+    public static function is_currency_payable(string $currency): bool {
+        $accountid = self::get_account_id();
+        if (!$accountid) {
+            return false;
+        }
+        foreach ((new \core_payment\account($accountid))->get_gateways() as $gateway) {
+            if (!$gateway->get('enabled')) {
+                continue;
+            }
+            $currencies = component_class_callback(
+                '\\paygw_' . $gateway->get('gateway') . '\\gateway',
+                'get_supported_currencies',
+                [],
+                []
+            );
+            if (in_array($currency, $currencies, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns the smallest amount the user may pay at once.
      *
      * @param float $balance

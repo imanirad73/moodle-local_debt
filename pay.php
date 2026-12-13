@@ -59,7 +59,7 @@ $unavailable = false;
 if ($currency !== '') {
     $balance = (float) $balances[$currency]->amount;
     $amount = null;
-    if ($accountid) {
+    if ($accountid && payment_request::is_currency_payable($currency)) {
         $minimum = payment_request::get_minimum_amount($balance, $currency);
         if ($minimum < $balance) {
             $form = new \local_debt\form\pay_form(
@@ -113,7 +113,7 @@ if (!$balances) {
             'lastchange' => get_string(
                 'lastchangeon',
                 'local_debt',
-                userdate($record->timemodified, get_string('strftimedatefullshort', 'langconfig'))
+                userdate($record->timemodified, get_string('strftimedate', 'langconfig'))
             ),
         ];
     }
