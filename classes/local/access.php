@@ -204,6 +204,16 @@ class access {
     }
 
     /**
+     * Whether an overdue payment blocks the user, unless a pass lets them keep access for now.
+     *
+     * @param int $userid
+     * @return bool
+     */
+    public static function is_blocked(int $userid): bool {
+        return manager::has_overdue_debt($userid) && !manager::get_pass($userid);
+    }
+
+    /**
      * Whether require_login() for this course or activity must be refused to the user.
      *
      * @param int $userid
@@ -224,7 +234,7 @@ class access {
             }
             $context = context_course::instance($courseid, IGNORE_MISSING);
         }
-        if (!$context || !manager::has_overdue_debt($userid)) {
+        if (!$context || !self::is_blocked($userid)) {
             return false;
         }
         return !self::is_exempt($userid, $context);
@@ -285,7 +295,7 @@ class access {
             }
             return;
         }
-        if (self::is_exempt($userid, $page->context)) {
+        if (manager::get_pass($userid) || self::is_exempt($userid, $page->context)) {
             return;
         }
         redirect(
@@ -330,7 +340,7 @@ class access {
             return;
         }
         $userid = (int) $USER->id;
-        if (manager::has_overdue_debt($userid) && !self::is_exempt($userid)) {
+        if (self::is_blocked($userid) && !self::is_exempt($userid)) {
             throw new \moodle_exception('accessblocked', 'local_debt', self::get_pay_url());
         }
     }

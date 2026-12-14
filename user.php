@@ -68,11 +68,25 @@ if ($balances) {
     );
     if (\local_debt\local\access::is_exempt($user->id)) {
         echo $OUTPUT->notification(get_string('userisexempt', 'local_debt'), \core\output\notification::NOTIFY_INFO, false);
-    } else if (manager::has_overdue_debt($user->id) && \local_debt\local\access::is_enabled()) {
+    } else if (\local_debt\local\access::is_blocked($user->id) && \local_debt\local\access::is_enabled()) {
         echo $OUTPUT->notification(get_string('userisblocked', 'local_debt'), \core\output\notification::NOTIFY_ERROR, false);
     }
 } else {
     echo $OUTPUT->notification(get_string('nobalance', 'local_debt'), \core\output\notification::NOTIFY_INFO, false);
+}
+$pass = manager::get_pass($user->id);
+if ($pass) {
+    $text = get_string('passuntil', 'local_debt', userdate($pass->timeuntil, get_string('strftimedate', 'langconfig')));
+    if ($pass->note !== '') {
+        $text .= ' ' . get_string('reasonis', 'local_debt', s($pass->note));
+    }
+    if ($canmanage) {
+        $text .= ' ' . html_writer::link(
+            new moodle_url('/local/debt/pass.php', ['userid' => $user->id, 'remove' => 1]),
+            get_string('removepass', 'local_debt')
+        );
+    }
+    echo $OUTPUT->notification($text, \core\output\notification::NOTIFY_INFO, false);
 }
 
 // Actions.
@@ -89,7 +103,17 @@ if ($canmanage) {
             get_string('recordpayment', 'local_debt'),
             'get'
         );
+        $buttons[] = $OUTPUT->single_button(
+            new moodle_url('/local/debt/discount.php', ['userid' => $user->id]),
+            get_string('givediscount', 'local_debt'),
+            'get'
+        );
     }
+    $buttons[] = $OUTPUT->single_button(
+        new moodle_url('/local/debt/pass.php', ['userid' => $user->id]),
+        get_string($pass ? 'changepass' : 'allowaccess', 'local_debt'),
+        'get'
+    );
     $buttons = implode('', array_map(fn($button) => html_writer::div($button, 'mr-2 me-2 mb-2'), $buttons));
     echo html_writer::div($buttons, 'd-flex flex-wrap mb-3');
 }
@@ -108,6 +132,7 @@ if (!$items) {
         get_string('item', 'local_debt'),
         get_string('duedate', 'local_debt'),
         get_string('amount', 'local_debt'),
+        get_string('discount', 'local_debt'),
         get_string('paid', 'local_debt'),
         get_string('remaining', 'local_debt'),
         get_string('status'),
@@ -125,6 +150,7 @@ if (!$items) {
             format_string($item->title),
             $due,
             manager::format_amount((float) $item->amount, $item->currency),
+            manager::format_amount((float) $item->discount, $item->currency),
             manager::format_amount((float) $item->paid, $item->currency),
             manager::format_amount(manager::get_remaining($item), $item->currency),
             $statuses[(int) $item->status] ?? '',

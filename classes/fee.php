@@ -16,6 +16,7 @@
 
 namespace local_debt;
 
+use core_payment\helper as payment_helper;
 use stdClass;
 
 /**
@@ -44,6 +45,15 @@ class fee {
 
     /** @var string Instalments fall due a number of days after the user is charged. */
     public const DUE_RELATIVE = 'relative';
+
+    /** @var string No late fee. */
+    public const LATE_NONE = 'none';
+
+    /** @var string A fixed late fee for each instalment paid late. */
+    public const LATE_FIXED = 'fixed';
+
+    /** @var string A late fee that is a percentage of the instalment paid late. */
+    public const LATE_PERCENT = 'percent';
 
     /**
      * Returns a fee with its instalments in ->instalments.
@@ -134,9 +144,19 @@ class fee {
             'targetid' => (int) ($data->targetid ?? 0),
             'roleid' => (int) ($data->roleid ?? 0),
             'active' => empty($data->active) ? 0 : 1,
+            'latefeetype' => self::LATE_NONE,
+            'latefeevalue' => 0,
+            'latefeedays' => 0,
             'timemodified' => $now,
             'usermodified' => (int) $USER->id,
         ];
+        $latevalue = round((float) ($data->latefeevalue ?? 0), 5);
+        $latetype = $data->latefeetype ?? self::LATE_NONE;
+        if (in_array($latetype, [self::LATE_FIXED, self::LATE_PERCENT], true) && is_finite($latevalue) && $latevalue > 0) {
+            $fee->latefeetype = $latetype;
+            $fee->latefeevalue = $latetype === self::LATE_PERCENT ? min(100.0, $latevalue) : $latevalue;
+            $fee->latefeedays = max(0, (int) ($data->latefeedays ?? 0));
+        }
         if ($fee->targettype === self::TARGET_NONE) {
             $fee->targetid = 0;
             $fee->roleid = 0;
@@ -402,7 +422,7 @@ class fee {
     public static function get_summary(int $feeid): stdClass {
         global $DB;
         $sql = "SELECT i.userid,
-                       SUM(CASE WHEN i.status = :open THEN i.amount - i.paid ELSE 0 END) AS outstanding
+                       SUM(CASE WHEN i.status = :open THEN i.amount - i.discount - i.paid ELSE 0 END) AS outstanding
                   FROM {local_debt_item} i
                  WHERE i.feeid = :feeid AND i.status <> :cancelled
               GROUP BY i.userid";
@@ -419,6 +439,92 @@ class fee {
             $summary->outstanding += (float) $row->outstanding;
         }
         return $summary;
+    }
+
+    /**
+     * Describes the late fee of a fee, for the list of fees.
+     *
+     * @param stdClass $fee
+     * @return string
+     */
+    public static function describe_late_fee(stdClass $fee): string {
+        if (($fee->latefeetype ?? self::LATE_NONE) === self::LATE_NONE) {
+            return get_string('latefee_none', 'local_debt');
+        }
+        $a = (object) [
+            'value' => $fee->latefeetype === self::LATE_PERCENT
+                ? format_float((float) $fee->latefeevalue, -1) . '%'
+                : manager::format_amount((float) $fee->latefeevalue, $fee->currency),
+            'days' => (int) $fee->latefeedays,
+        ];
+        return get_string('latefeesummary', 'local_debt', $a);
+    }
+
+    /**
+     * Works out the late fee for an instalment of a fee.
+     *
+     * @param stdClass $fee
+     * @param stdClass $item The instalment the user owes.
+     * @return float 0 when there is none.
+     */
+    public static function get_late_fee_amount(stdClass $fee, stdClass $item): float {
+        if ($fee->latefeetype === self::LATE_FIXED) {
+            return round((float) $fee->latefeevalue, 5);
+        }
+        if ($fee->latefeetype === self::LATE_PERCENT) {
+            return payment_helper::get_rounded_cost((float) $item->amount * (float) $fee->latefeevalue / 100, $item->currency);
+        }
+        return 0.0;
+    }
+
+    /**
+     * Charges the late fees of instalments that are still not paid a number of days after their due date.
+     *
+     * Each instalment gets at most one late fee, and late fees do not get late fees themselves.
+     *
+     * @param int|null $now
+     * @return int How many late fees were charged.
+     */
+    public static function apply_late_fees(?int $now = null): int {
+        global $CFG, $DB;
+        $now = $now ?? time();
+        $count = 0;
+        $fees = $DB->get_records_select('local_debt_fee', 'latefeetype <> ? AND latefeevalue > 0', [self::LATE_NONE]);
+        foreach ($fees as $fee) {
+            // Overdue from the day after the due date, then the days the fee allows.
+            $before = $now - DAYSECS * (1 + (int) $fee->latefeedays);
+            $sql = "SELECT i.*
+                      FROM {local_debt_item} i
+                 LEFT JOIN {local_debt_item} l ON l.parentid = i.id
+                     WHERE i.feeid = :feeid AND i.status = :open AND i.instalmentid IS NOT NULL
+                           AND i.parentid IS NULL AND i.duedate <= :before AND l.id IS NULL
+                  ORDER BY i.duedate, i.id";
+            $items = $DB->get_records_sql($sql, ['feeid' => $fee->id, 'open' => manager::STATUS_OPEN, 'before' => $before]);
+            foreach ($items as $item) {
+                $amount = self::get_late_fee_amount($fee, $item);
+                if ($amount <= manager::EPSILON || manager::get_remaining($item) <= manager::EPSILON) {
+                    continue;
+                }
+                // Titles are stored, so they are written in the site language, the same for everybody.
+                $cleanup = force_current_language($CFG->lang);
+                $title = get_string('latefeetitle', 'local_debt', $item->title);
+                force_current_language($cleanup);
+                manager::create_item(
+                    (int) $item->userid,
+                    $title,
+                    $amount,
+                    $item->currency,
+                    $now,
+                    '',
+                    (int) $fee->id,
+                    null,
+                    true,
+                    (int) $item->id
+                );
+                $count++;
+            }
+        }
+        return $count;
     }
 
     /**

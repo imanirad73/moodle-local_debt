@@ -85,8 +85,8 @@ class debtors extends \table_sql {
             $params['feeid'] = $feeid;
         }
         $from = "(SELECT MIN(i.id) AS id, i.userid, i.currency,
-                         SUM(i.amount - i.paid) AS outstanding,
-                         SUM(CASE WHEN i.duedate <= :overduebefore THEN i.amount - i.paid ELSE 0 END) AS overdue,
+                         SUM(i.amount - i.discount - i.paid) AS outstanding,
+                         SUM(CASE WHEN i.duedate <= :overduebefore THEN i.amount - i.discount - i.paid ELSE 0 END) AS overdue,
                          MIN(i.duedate) AS nextdue
                     FROM {local_debt_item} i
                    WHERE {$itemwhere}

@@ -31,6 +31,8 @@ use local_debt\local\payment_request;
  * @covers     \local_debt\form\payment_form
  * @covers     \local_debt\form\pay_form
  * @covers     \local_debt\form\fee_form
+ * @covers     \local_debt\form\discount_form
+ * @covers     \local_debt\form\pass_form
  */
 final class forms_test extends \advanced_testcase {
     #[\Override]
@@ -118,5 +120,44 @@ final class forms_test extends \advanced_testcase {
         $this->assertArrayHasKey('courseid', $form->validation(['targettype' => fee::TARGET_COURSE, 'roleid' => 5] + $base, []));
         $relative = ['duetype' => fee::DUE_RELATIVE, 'instduedays' => [-1, 0]] + $base;
         $this->assertArrayHasKey('instduedays[0]', $form->validation($relative, []));
+    }
+
+    public function test_discount_form_validation(): void {
+        $fee = $this->getDataGenerator()->get_plugin_generator('local_debt')->create_fee();
+        $form = new discount_form(new \moodle_url('/local/debt/discount.php'), ['who' => '2']);
+        $base = ['scope' => discount_form::SCOPE_FEE, 'feeid' => $fee->id, 'currency' => 'USD',
+            'type' => discount_form::TYPE_PERCENT, 'value' => 20, 'note' => 'Sibling'];
+
+        $this->assertEmpty($form->validation($base, []));
+        $this->assertArrayHasKey('value', $form->validation(['value' => 101] + $base, []));
+        $this->assertArrayHasKey('value', $form->validation(['value' => 0] + $base, []));
+        $this->assertEmpty($form->validation(['type' => discount_form::TYPE_AMOUNT, 'value' => 500] + $base, []));
+        $this->assertArrayHasKey('note', $form->validation(['note' => ' '] + $base, []));
+        $this->assertArrayHasKey('feeid', $form->validation(['feeid' => 0] + $base, []));
+        $all = ['scope' => discount_form::SCOPE_ALL, 'currency' => 'XYZ'] + $base;
+        $this->assertArrayHasKey('currency', $form->validation($all, []));
+    }
+
+    public function test_pass_form_validation(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $form = new pass_form(new \moodle_url('/local/debt/pass.php'), ['userid' => $user->id]);
+        $base = ['userid' => $user->id, 'timeuntil' => time() + DAYSECS, 'note' => 'Bank transfer'];
+
+        $this->assertEmpty($form->validation($base, []));
+        $this->assertEmpty($form->validation(['timeuntil' => usergetmidnight(time())] + $base, []));
+        $this->assertArrayHasKey('timeuntil', $form->validation(['timeuntil' => time() - 2 * DAYSECS] + $base, []));
+        $this->assertArrayHasKey('note', $form->validation(['note' => ''] + $base, []));
+    }
+
+    public function test_fee_form_late_fee_validation(): void {
+        $form = new fee_form(new \moodle_url('/local/debt/fee.php'));
+        $base = ['name' => 'Tuition', 'currency' => 'USD', 'duetype' => fee::DUE_FIXED, 'instamount' => [100],
+            'instduedate' => [time()], 'instduedays' => [0], 'targettype' => fee::TARGET_NONE,
+            'latefeetype' => fee::LATE_PERCENT, 'latefeevalue' => 5, 'latefeedays' => 3];
+
+        $this->assertEmpty($form->validation($base, []));
+        $this->assertArrayHasKey('latefeevalue', $form->validation(['latefeevalue' => 150] + $base, []));
+        $this->assertArrayHasKey('latefeedays', $form->validation(['latefeedays' => -1] + $base, []));
+        $this->assertEmpty($form->validation(['latefeetype' => fee::LATE_NONE, 'latefeevalue' => 0] + $base, []));
     }
 }

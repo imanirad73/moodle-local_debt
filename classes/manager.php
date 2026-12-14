@@ -50,6 +50,9 @@ class manager {
     /** @var string Ledger entry: the amount of an item was changed. */
     public const TXN_EDIT = 'edit';
 
+    /** @var string Ledger entry: a discount on an item. */
+    public const TXN_DISCOUNT = 'discount';
+
     /** @var string Ledger entry: online payment through a payment gateway. */
     public const TXN_PAYMENT = 'payment';
 
@@ -76,7 +79,7 @@ class manager {
     public static function get_txn_types(): array {
         $types = [];
         $all = [
-            self::TXN_CHARGE, self::TXN_EDIT, self::TXN_PAYMENT, self::TXN_MANUALPAYMENT,
+            self::TXN_CHARGE, self::TXN_EDIT, self::TXN_DISCOUNT, self::TXN_PAYMENT, self::TXN_MANUALPAYMENT,
             self::TXN_WAIVE, self::TXN_CANCEL, self::TXN_SET,
         ];
         foreach ($all as $type) {
@@ -193,7 +196,7 @@ class manager {
         if ((int) $item->status !== self::STATUS_OPEN) {
             return 0.0;
         }
-        return max(0.0, round((float) $item->amount - (float) $item->paid, 5));
+        return max(0.0, round((float) $item->amount - (float) $item->discount - (float) $item->paid, 5));
     }
 
     /**
@@ -276,7 +279,7 @@ class manager {
     public static function get_balance(int $userid, string $currency): float {
         global $DB;
         $sum = $DB->get_field_sql(
-            'SELECT SUM(amount - paid) FROM {local_debt_item} WHERE userid = ? AND currency = ? AND status = ?',
+            'SELECT SUM(amount - discount - paid) FROM {local_debt_item} WHERE userid = ? AND currency = ? AND status = ?',
             [$userid, $currency, self::STATUS_OPEN]
         );
         return max(0.0, round((float) $sum, 5));
@@ -338,6 +341,7 @@ class manager {
      * @param int|null $feeid Fee the item comes from.
      * @param int|null $instalmentid Instalment of that fee.
      * @param bool $notify Tell the user, if enabled in the settings.
+     * @param int|null $parentid Item this is the late fee of.
      * @return stdClass The item.
      */
     public static function create_item(
@@ -349,7 +353,8 @@ class manager {
         string $note = '',
         ?int $feeid = null,
         ?int $instalmentid = null,
-        bool $notify = true
+        bool $notify = true,
+        ?int $parentid = null
     ): stdClass {
         global $DB;
         self::validate($amount, $currency);
@@ -359,15 +364,17 @@ class manager {
         }
         return self::locked(
             self::user_lock($userid),
-            function () use ($DB, $userid, $title, $amount, $currency, $duedate, $note, $feeid, $instalmentid, $notify) {
+            function () use ($DB, $userid, $title, $amount, $currency, $duedate, $note, $feeid, $instalmentid, $notify, $parentid) {
                 $now = time();
                 $item = (object) [
                     'userid' => $userid,
                     'feeid' => $feeid,
                     'instalmentid' => $instalmentid,
+                    'parentid' => $parentid,
                     'title' => \core_text::substr($title, 0, 255),
                     'currency' => $currency,
                     'amount' => round($amount, 5),
+                    'discount' => 0,
                     'paid' => 0,
                     'duedate' => $duedate,
                     'status' => self::STATUS_OPEN,
@@ -391,7 +398,7 @@ class manager {
      *
      * @param int $itemid
      * @param string $title
-     * @param float $amount Not less than what was already paid.
+     * @param float $amount Not less than what was already paid and given as a discount.
      * @param int $duedate
      * @param string $note
      * @return stdClass The item.
@@ -406,7 +413,7 @@ class manager {
                 throw new \moodle_exception('itemclosed', 'local_debt');
             }
             $amount = round($amount, 5);
-            if ($amount < (float) $item->paid - self::EPSILON) {
+            if ($amount < (float) $item->paid + (float) $item->discount - self::EPSILON) {
                 throw new \moodle_exception('amountbelowpaid', 'local_debt');
             }
             $change = round($amount - (float) $item->amount, 5);
@@ -416,7 +423,7 @@ class manager {
                 $item->duedate = $duedate;
                 $item->reminded = 0;
             }
-            if ($amount - (float) $item->paid <= self::EPSILON) {
+            if (self::get_remaining($item) <= self::EPSILON) {
                 $item->status = self::STATUS_PAID;
             }
             $item->timemodified = time();
@@ -465,6 +472,114 @@ class manager {
     }
 
     /**
+     * Gives a user a discount on some of their open items.
+     *
+     * A percentage is taken off what is left on each item. A fixed amount works like a payment nobody has to make:
+     * it goes to the items that fall due first. Items with nothing left are settled.
+     *
+     * @param int $userid
+     * @param int[] $itemids Open items of the user, in one currency for a fixed amount.
+     * @param bool $percent Whether the value is a percentage.
+     * @param float $value Percentage (0-100) or amount.
+     * @param string $note Reason, shown in the history.
+     * @return float Total discount given.
+     */
+    public static function give_discount(int $userid, array $itemids, bool $percent, float $value, string $note = ''): float {
+        global $DB;
+        if (!is_finite($value) || $value <= self::EPSILON || ($percent && $value > 100)) {
+            throw new \coding_exception('Invalid discount: ' . $value);
+        }
+        return self::locked(self::user_lock($userid), function () use ($DB, $userid, $itemids, $percent, $value, $note) {
+            $items = array_filter(self::get_items($userid), fn($item) => in_array((int) $item->id, $itemids));
+            if (!$percent && count(array_unique(array_column($items, 'currency'))) > 1) {
+                throw new \coding_exception('A fixed discount must be in one currency');
+            }
+            $left = round($value, 5);
+            $total = 0.0;
+            $now = time();
+            $txns = [];
+            $transaction = $DB->start_delegated_transaction();
+            foreach ($items as $item) {
+                $remaining = self::get_remaining($item);
+                if ($percent) {
+                    $part = payment_helper::get_rounded_cost($remaining * $value / 100, $item->currency);
+                } else {
+                    $part = min($left, $remaining);
+                    $left = round($left - $part, 5);
+                }
+                $part = min($part, $remaining);
+                if ($part <= self::EPSILON) {
+                    continue;
+                }
+                $item->discount = round((float) $item->discount + $part, 5);
+                if (self::get_remaining($item) <= self::EPSILON) {
+                    $item->status = (float) $item->paid > self::EPSILON ? self::STATUS_PAID : self::STATUS_WAIVED;
+                }
+                $item->timemodified = $now;
+                $item->usermodified = self::actor();
+                $DB->update_record('local_debt_item', $item);
+                $txns[] = self::log($userid, $item->currency, self::TXN_DISCOUNT, $part, $note, $item->id, null);
+                $total += $part;
+            }
+            $transaction->allow_commit();
+            foreach ($txns as $txn) {
+                self::after_change($txn, null);
+            }
+            if (!$txns) {
+                self::purge_cache($userid);
+            }
+            return round($total, 5);
+        });
+    }
+
+    /**
+     * Returns the pass that keeps a user's access until a date, if it has not expired.
+     *
+     * @param int $userid
+     * @return stdClass|null
+     */
+    public static function get_pass(int $userid): ?stdClass {
+        global $DB;
+        $pass = $DB->get_record('local_debt_pass', ['userid' => $userid]);
+        return $pass && (int) $pass->timeuntil > time() ? $pass : null;
+    }
+
+    /**
+     * Lets a user keep access until a date although a payment is overdue.
+     *
+     * @param int $userid
+     * @param int $timeuntil
+     * @param string $note Reason.
+     */
+    public static function set_pass(int $userid, int $timeuntil, string $note): void {
+        global $DB;
+        $pass = $DB->get_record('local_debt_pass', ['userid' => $userid]);
+        $record = (object) [
+            'userid' => $userid,
+            'timeuntil' => $timeuntil,
+            'note' => $note,
+            'usermodified' => self::actor(),
+            'timecreated' => time(),
+        ];
+        if ($pass) {
+            $record->id = $pass->id;
+            $DB->update_record('local_debt_pass', $record);
+        } else {
+            $DB->insert_record('local_debt_pass', $record);
+        }
+    }
+
+    /**
+     * Ends the pass of a user.
+     *
+     * @param int $userid
+     */
+    public static function remove_pass(int $userid): void {
+        global $DB;
+        $DB->delete_records('local_debt_pass', ['userid' => $userid]);
+    }
+
+    /**
      * Records a payment and applies it to the open items that fall due first.
      *
      * What exceeds the balance is recorded in the ledger but not kept as credit.
@@ -504,7 +619,7 @@ class manager {
                     }
                     $part = min($left, self::get_remaining($item));
                     $item->paid = round((float) $item->paid + $part, 5);
-                    if ((float) $item->amount - $item->paid <= self::EPSILON) {
+                    if (self::get_remaining($item) <= self::EPSILON) {
                         $item->status = self::STATUS_PAID;
                     }
                     $item->timemodified = $now;

@@ -235,4 +235,61 @@ final class fee_test extends \advanced_testcase {
         $this->assertFalse($DB->record_exists('local_debt_fee', ['id' => $fee->id]));
         $this->assertFalse($DB->record_exists('local_debt_instalment', ['feeid' => $fee->id]));
     }
+
+    public function test_late_fees(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $now = time();
+        $fee = $this->debts()->create_fee([
+            'name' => 'Tuition',
+            'latefeetype' => fee::LATE_PERCENT,
+            'latefeevalue' => 10,
+            'latefeedays' => 3,
+            'instalments' => [
+                ['amount' => 300, 'duedate' => $now - 10 * DAYSECS],
+                ['amount' => 200, 'duedate' => $now - 2 * DAYSECS],
+                ['amount' => 100, 'duedate' => $now + 30 * DAYSECS],
+            ],
+        ]);
+        $paid = $this->getDataGenerator()->create_user();
+        fee::charge_user($fee, $user->id);
+        fee::charge_user($fee, $paid->id);
+        manager::record_payment($paid->id, 600, 'USD');
+
+        // Only the first instalment is late by more than three days, and only for the user who did not pay it.
+        $this->assertSame(1, fee::apply_late_fees($now));
+        $late = array_values(array_filter(manager::get_items($user->id), fn($item) => $item->parentid));
+        $this->assertCount(1, $late);
+        $this->assertSame('Late fee: Tuition (instalment 1 of 3)', $late[0]->title);
+        $this->assertEqualsWithDelta(30, (float) $late[0]->amount, 0.00001);
+        $this->assertEquals($fee->id, $late[0]->feeid);
+        $this->assertNull($late[0]->instalmentid);
+
+        // Each instalment gets one late fee, and late fees get none.
+        $this->assertSame(0, fee::apply_late_fees($now));
+        $this->assertSame(1, fee::apply_late_fees($now + 2 * DAYSECS));
+        $this->assertSame(0, fee::apply_late_fees($now + 20 * DAYSECS));
+        $this->assertEqualsWithDelta(650, manager::get_balance($user->id, 'USD'), 0.00001);
+
+        // Late fees stay editable after the fee is used, and can be turned off.
+        fee::save((object) ['id' => $fee->id, 'name' => 'Tuition', 'targettype' => fee::TARGET_NONE, 'active' => 1,
+            'latefeetype' => fee::LATE_FIXED, 'latefeevalue' => 5, 'latefeedays' => 0], []);
+        $this->assertSame(fee::LATE_FIXED, fee::get((int) $fee->id)->latefeetype);
+        $this->assertSame(1, fee::apply_late_fees($now + 40 * DAYSECS));
+        fee::save((object) ['id' => $fee->id, 'name' => 'Tuition', 'targettype' => fee::TARGET_NONE, 'active' => 1], []);
+        $this->assertSame(fee::LATE_NONE, fee::get((int) $fee->id)->latefeetype);
+    }
+
+    public function test_late_fee_task(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $fee = $this->debts()->create_fee([
+            'latefeetype' => fee::LATE_FIXED,
+            'latefeevalue' => 7,
+            'instalments' => [['amount' => 100, 'duedate' => time() - 5 * DAYSECS]],
+        ]);
+        fee::charge_user($fee, $user->id);
+        ob_start();
+        (new task\apply_late_fees())->execute();
+        ob_end_clean();
+        $this->assertEqualsWithDelta(107, manager::get_balance($user->id, 'USD'), 0.00001);
+    }
 }

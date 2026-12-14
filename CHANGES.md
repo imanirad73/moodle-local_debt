@@ -2,6 +2,19 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [2.1.0] - 2026-12-14
+
+### Added
+- Discounts: a percentage or a fixed amount off what is left of a fee, or off everything a user owes in a
+  currency. For one user from their page, or for many users from Bulk user actions ("Give a discount").
+  Items show the discount, and the history records it.
+- Late fees: each fee can charge a fixed amount or a percentage of an instalment that is still not paid a
+  number of days after its due date. New daily scheduled task "Charge late fees".
+- Temporary access: let a blocked user keep access until a date, with the reason. It can be changed or
+  ended at any time.
+- Import charges from a CSV file, identifying users by username, email address or ID number. Every row is
+  checked and shown before anything is imported.
+
 ## [2.0.0] - 2026-12-14
 
 ### Added

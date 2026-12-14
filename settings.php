@@ -40,6 +40,13 @@ $ADMIN->add('local_debt', new admin_externalpage(
     'local/debt:view'
 ));
 
+$ADMIN->add('local_debt', new admin_externalpage(
+    'local_debt_import',
+    new lang_string('importcharges', 'local_debt'),
+    new moodle_url('/local/debt/import.php'),
+    'local/debt:manage'
+));
+
 $settings = new admin_settingpage('local_debt_settings', new lang_string('settings', 'local_debt'));
 
 if ($ADMIN->fulltree) {

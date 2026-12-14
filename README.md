@@ -28,8 +28,15 @@ access back as soon as what is due is paid.
 - **Online payment** through Moodle's payment subsystem, so it works with every installed payment gateway.
   Students choose to pay what is due now (or the next instalment), the whole balance, or, if allowed,
   another amount. Payments are applied to the instalments that fall due first.
+- **Optional late fees** per fee: a fixed amount or a percentage of each instalment that is still not paid a
+  number of days after its due date.
+- **Discounts:** a percentage or a fixed amount off what is left of a fee, or off everything a user owes in a
+  currency, for one user or many users at once.
+- **Temporary access:** let a blocked user keep access until a date (for example while a bank transfer
+  arrives), with the reason.
+- **CSV import** of charges, with a check of every row before anything is imported.
 - **Simple tools for the finance office:** record payments received offline (cash, bank transfer), and edit,
-  waive (discount, scholarship) or cancel (charged by mistake) a single item. Every change is kept in a
+  waive (scholarship) or cancel (charged by mistake) a single item. Every change is kept in a
   history with who made it and why.
 - List of everybody who owes something, filtered by fee, currency or overdue only, with CSV/Excel download.
 - Notifications when users are charged or a payment is recorded, reminders before a due date and a notice
@@ -96,9 +103,13 @@ enable a gateway for it and select it in the plugin settings.
      after how many days it falls due (0 = when the student joins).
 4. Choose who is charged automatically: the members of a cohort, the users with a role in a course
    (Student by default), or nobody (you charge it by hand).
-5. Save. Everybody who matches is charged at once, and those who join later are charged when they join.
+5. Optionally, under **Late payment**, choose a late fee: a fixed amount or a percentage of the instalment,
+   charged when an instalment is still not paid a number of days after its due date. Each instalment gets
+   at most one late fee; it is a new item, due at once.
+6. Save. Everybody who matches is charged at once, and those who join later are charged when they join.
 
-Once users have been charged a fee, its currency and instalments are locked. To stop charging new users,
+Once users have been charged a fee, its currency and instalments are locked; its name, who pays, the late
+fee and whether it is active can still be changed. To stop charging new users,
 make the fee inactive; what users already owe is kept.
 
 ### Charging by hand
@@ -110,6 +121,23 @@ make the fee inactive; what users already owe is kept.
 
 Choose a fee, or a one-off amount with what it is for, its currency and due date.
 
+### Importing charges from a file
+
+*Debt → Import charges* (or **Import charges** on the *Balances* page) reads a CSV file with one charge per
+row. The first row names the columns:
+
+| Column | Required | Content |
+|---|---|---|
+| `user` | Yes | The user's username, email address or ID number (chosen on the form) |
+| `title` | Yes | What the charge is for |
+| `amount` | Yes | The amount, for example `250` or `1250.50` |
+| `currency` | No | Three-letter code; the default currency when empty |
+| `duedate` | No | Year-month-day in your calendar (for example `2026-09-23`, or `1405-07-01` in the Persian calendar); today when empty |
+| `note` | No | Shown in the history |
+
+Every row is checked first and the problems are listed. Only the rows without errors are imported, after
+you confirm.
+
 ### Handling payments and changes
 
 *Site administration → Users → Debt → Balances* lists everybody who owes something, with the overdue
@@ -117,7 +145,12 @@ amount and the first due date. Open a user to:
 
 - **Record a payment** received offline. It is applied to the items that fall due first.
 - **Edit** an item: its title, amount or due date (for example to give more time).
-- **Waive** what is left on an item, for a discount or a scholarship.
+- **Give a discount**: a percentage of what is left, or a fixed amount, on one fee or on everything the user
+  owes in a currency. A fixed amount is taken off the items that fall due first. To give many users a
+  discount, select them in *Bulk user actions* and choose **Give a discount**.
+- **Allow access until a date**: the user keeps access although a payment is overdue, until the end of that
+  day. What they owe does not change and reminders are still sent. It can be ended at any time.
+- **Waive** what is left on an item, for example for a scholarship.
 - **Cancel** an item that was charged by mistake (only when nothing has been paid on it).
 
 Every change asks for a note or reason and is kept in the history.
@@ -143,15 +176,16 @@ Site administrators are always exempt.
 
 | Task | Default schedule | Purpose |
 |---|---|---|
+| Charge late fees (`\local_debt\task\apply_late_fees`) | Daily at 01:xx | Charges the late fee of each instalment that is still not paid the set number of days after its due date. |
 | Charge fees to new cohort members and course users (`\local_debt\task\sync_fees`) | Hourly | Users are normally charged when they join; this catches anybody added in a way that triggers no event. |
 | Send payment reminders (`\local_debt\task\send_reminders`) | Daily at 08:xx | Reminds users before a due date and tells them when a payment is overdue, once per item. |
 | Delete unpaid payment requests (`\local_debt\task\cleanup_payment_requests`) | Daily at 03:xx | Removes amounts users chose to pay but never paid, after 7 days. |
 
 ## Privacy
 
-The plugin stores, for each user, the items they owe (what for, amount, amount paid, due date and status),
-the history of changes to them (amount, note and the user who made the change) and the amounts they chose
-to pay online. For fees it stores the user who last changed them. Online payments
+The plugin stores, for each user, the items they owe (what for, amount, discount, amount paid, due date and
+status), the history of changes to them (amount, note and the user who made the change), the amounts they
+chose to pay online, and any permission to keep access until a date (with its reason and who gave it). For fees it stores the user who last changed them. Online payments
 themselves are stored by Moodle's payment subsystem.
 
 It implements the Moodle Privacy API, so this data can be exported and deleted through the

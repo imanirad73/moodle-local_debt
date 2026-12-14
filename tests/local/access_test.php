@@ -292,4 +292,22 @@ final class access_test extends \advanced_testcase {
         access::before_http_headers($page);
         $this->assertEmpty(\core\notification::fetch());
     }
+
+    public function test_pass_keeps_access_until_it_expires(): void {
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $course->id, 'student');
+        $generator->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
+        $this->assertTrue(access::is_blocked($student->id));
+
+        manager::set_pass($student->id, time() + DAYSECS, 'Promised to pay on Monday');
+        $this->assertFalse(access::is_blocked($student->id));
+        $this->assertFalse(access::must_block_course($student->id, $course->id, null));
+        $this->setUser($student);
+        access::check_external_function('core_course_get_courses');
+
+        manager::set_pass($student->id, time() - 1, 'Over');
+        $this->assertTrue(access::must_block_course($student->id, $course->id, null));
+    }
 }

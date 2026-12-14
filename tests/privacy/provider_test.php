@@ -64,6 +64,7 @@ final class provider_test extends provider_testcase {
         $debts->charge($this->user2->id, 50, 'EUR');
         $debts->create_fee(['name' => 'Books']);
         payment_request::get_or_create($this->user1->id, 'USD', 60);
+        manager::set_pass($this->user1->id, time() + DAYSECS, 'Bank transfer on the way');
         $this->setUser();
     }
 
@@ -102,6 +103,8 @@ final class provider_test extends provider_testcase {
         $this->assertCount(2, $data->history);
         $this->assertSame('Cash', $data->history[1]['note']);
         $this->assertCount(1, $data->paymentrequests);
+        $this->assertSame('Bank transfer on the way', $data->accesspass['note']);
+        $this->assertEquals(0, $data->items[0]['discount']);
     }
 
     public function test_delete_data_for_user(): void {
@@ -112,6 +115,7 @@ final class provider_test extends provider_testcase {
         $this->assertFalse($DB->record_exists('local_debt_item', ['userid' => $this->user1->id]));
         $this->assertFalse($DB->record_exists('local_debt_txn', ['userid' => $this->user1->id]));
         $this->assertFalse($DB->record_exists('local_debt_payreq', ['userid' => $this->user1->id]));
+        $this->assertFalse($DB->record_exists('local_debt_pass', ['userid' => $this->user1->id]));
         $this->assertFalse(manager::has_debt($this->user1->id));
         $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user2->id]));
     }
@@ -125,6 +129,8 @@ final class provider_test extends provider_testcase {
         $this->assertFalse($DB->record_exists('local_debt_txn', ['usermodified' => $this->manageruser->id]));
         $this->assertFalse($DB->record_exists('local_debt_item', ['usermodified' => $this->manageruser->id]));
         $this->assertFalse($DB->record_exists('local_debt_fee', ['usermodified' => $this->manageruser->id]));
+        $this->assertFalse($DB->record_exists('local_debt_pass', ['usermodified' => $this->manageruser->id]));
+        $this->assertTrue($DB->record_exists('local_debt_pass', ['userid' => $this->user1->id]));
         $this->assertTrue($DB->record_exists('local_debt_fee', ['name' => 'Books']));
     }
 
@@ -143,6 +149,7 @@ final class provider_test extends provider_testcase {
         $this->assertEquals(0, $DB->count_records('local_debt_item'));
         $this->assertEquals(0, $DB->count_records('local_debt_txn'));
         $this->assertEquals(0, $DB->count_records('local_debt_payreq'));
+        $this->assertEquals(0, $DB->count_records('local_debt_pass'));
     }
 
     public function test_payment_records_are_handled_for_core_payment(): void {

@@ -49,6 +49,7 @@ class provider implements
             'title' => 'privacy:metadata:local_debt_item:title',
             'currency' => 'privacy:metadata:local_debt_item:currency',
             'amount' => 'privacy:metadata:local_debt_item:amount',
+            'discount' => 'privacy:metadata:local_debt_item:discount',
             'paid' => 'privacy:metadata:local_debt_item:paid',
             'duedate' => 'privacy:metadata:local_debt_item:duedate',
             'status' => 'privacy:metadata:local_debt_item:status',
@@ -81,6 +82,13 @@ class provider implements
             'timecreated' => 'privacy:metadata:local_debt_payreq:timecreated',
             'timemodified' => 'privacy:metadata:local_debt_payreq:timemodified',
         ], 'privacy:metadata:local_debt_payreq');
+        $collection->add_database_table('local_debt_pass', [
+            'userid' => 'privacy:metadata:local_debt_pass:userid',
+            'timeuntil' => 'privacy:metadata:local_debt_pass:timeuntil',
+            'note' => 'privacy:metadata:local_debt_pass:note',
+            'usermodified' => 'privacy:metadata:local_debt_pass:usermodified',
+            'timecreated' => 'privacy:metadata:local_debt_pass:timecreated',
+        ], 'privacy:metadata:local_debt_pass');
         $collection->add_subsystem_link('core_payment', [], 'privacy:metadata:core_payment');
         $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
         return $collection;
@@ -96,6 +104,7 @@ class provider implements
                 || $DB->record_exists_select('local_debt_txn', 'userid = :u1 OR usermodified = :u2', $params)
                 || $DB->record_exists('local_debt_payreq', ['userid' => $userid])
                 || $DB->record_exists('local_debt_fee', ['usermodified' => $userid])
+                || $DB->record_exists_select('local_debt_pass', 'userid = :u1 OR usermodified = :u2', $params)
         ) {
             $contextlist->add_system_context();
         }
@@ -122,6 +131,8 @@ class provider implements
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_txn}', []);
         $userlist->add_from_sql('usermodified', 'SELECT usermodified FROM {local_debt_txn} WHERE usermodified > 0', []);
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_payreq}', []);
+        $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_pass}', []);
+        $userlist->add_from_sql('usermodified', 'SELECT usermodified FROM {local_debt_pass} WHERE usermodified > 0', []);
     }
 
     #[\Override]
@@ -159,6 +170,7 @@ class provider implements
                 'title' => $record->title,
                 'currency' => $record->currency,
                 'amount' => \core_payment\helper::get_rounded_cost((float) $record->amount, $record->currency),
+                'discount' => \core_payment\helper::get_rounded_cost((float) $record->discount, $record->currency),
                 'paid' => \core_payment\helper::get_rounded_cost((float) $record->paid, $record->currency),
                 'duedate' => transform::date($record->duedate),
                 'status' => $statuses[(int) $record->status] ?? $record->status,
@@ -190,13 +202,24 @@ class provider implements
             ];
         }
 
-        $changedbyuser = $DB->count_records('local_debt_txn', ['usermodified' => $userid]);
+        $pass = null;
+        if ($record = $DB->get_record('local_debt_pass', ['userid' => $userid])) {
+            $pass = [
+                'timeuntil' => transform::date($record->timeuntil),
+                'note' => $record->note,
+                'timecreated' => transform::datetime($record->timecreated),
+            ];
+        }
 
-        if ($items || $history || $requests || $changedbyuser) {
+        $changedbyuser = $DB->count_records('local_debt_txn', ['usermodified' => $userid])
+            + $DB->count_records('local_debt_pass', ['usermodified' => $userid]);
+
+        if ($items || $history || $requests || $pass || $changedbyuser) {
             writer::with_context($context)->export_data($subcontext, (object) [
                 'items' => $items,
                 'history' => $history,
                 'paymentrequests' => $requests,
+                'accesspass' => $pass,
                 'changesmadebyuser' => $changedbyuser,
             ]);
         }
@@ -215,6 +238,7 @@ class provider implements
         $DB->delete_records('local_debt_item');
         $DB->delete_records('local_debt_txn');
         $DB->delete_records('local_debt_payreq');
+        $DB->delete_records('local_debt_pass');
         \cache::make('local_debt', 'debtors')->purge();
     }
 
@@ -261,10 +285,12 @@ class provider implements
         $DB->delete_records_select('local_debt_item', "userid {$insql}", $params);
         $DB->delete_records_select('local_debt_txn', "userid {$insql}", $params);
         $DB->delete_records_select('local_debt_payreq', "userid {$insql}", $params);
+        $DB->delete_records_select('local_debt_pass', "userid {$insql}", $params);
         // Keep the records changed by these users for the other users, without saying who changed them.
         $DB->set_field_select('local_debt_item', 'usermodified', 0, "usermodified {$insql}", $params);
         $DB->set_field_select('local_debt_fee', 'usermodified', 0, "usermodified {$insql}", $params);
         $DB->set_field_select('local_debt_txn', 'usermodified', 0, "usermodified {$insql}", $params);
+        $DB->set_field_select('local_debt_pass', 'usermodified', 0, "usermodified {$insql}", $params);
         foreach ($userids as $userid) {
             \local_debt\manager::purge_cache($userid);
         }

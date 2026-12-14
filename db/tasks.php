@@ -44,6 +44,15 @@ $tasks = [
         'dayofweek' => '*',
     ],
     [
+        'classname' => \local_debt\task\apply_late_fees::class,
+        'blocking' => 0,
+        'minute' => 'R',
+        'hour' => '1',
+        'day' => '*',
+        'month' => '*',
+        'dayofweek' => '*',
+    ],
+    [
         'classname' => \local_debt\task\send_reminders::class,
         'blocking' => 0,
         'minute' => 'R',

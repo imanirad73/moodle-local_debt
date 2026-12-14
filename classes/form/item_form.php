@@ -72,7 +72,7 @@ class item_form extends \moodleform {
         $amount = (float) ($data['amount'] ?? 0);
         if (!is_finite($amount) || $amount <= 0) {
             $errors['amount'] = get_string('invalidamount', 'local_debt');
-        } else if ($amount < (float) $item->paid - manager::EPSILON) {
+        } else if ($amount < (float) $item->paid + (float) $item->discount - manager::EPSILON) {
             $errors['amount'] = get_string('amountbelowpaid', 'local_debt');
         }
         return $errors;

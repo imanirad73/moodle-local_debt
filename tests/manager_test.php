@@ -240,4 +240,93 @@ final class manager_test extends \advanced_testcase {
         $this->assertSame('balanceupdated', $messages[0]->eventtype);
         $this->assertStringContainsString('Trip', $messages[0]->fullmessage);
     }
+
+    public function test_percent_discount_lowers_what_is_left(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $a = manager::create_item($user->id, 'Term 1', 100, 'USD', time() + DAYSECS);
+        $b = manager::create_item($user->id, 'Term 2', 200, 'USD', time() + 30 * DAYSECS);
+        manager::record_payment($user->id, 50, 'USD');
+
+        $total = manager::give_discount($user->id, [$a->id, $b->id], true, 10, 'Sibling');
+        // 10% of 50 left on the first item, 10% of 200 on the second.
+        $this->assertEqualsWithDelta(25, $total, 0.00001);
+        $this->assertEqualsWithDelta(225, manager::get_balance($user->id, 'USD'), 0.00001);
+        $this->assertEqualsWithDelta(5, (float) manager::get_item($a->id)->discount, 0.00001);
+        $this->assertEqualsWithDelta(45, manager::get_remaining(manager::get_item($a->id)), 0.00001);
+
+        $txns = $DB->get_records('local_debt_txn', ['userid' => $user->id, 'type' => manager::TXN_DISCOUNT], 'id');
+        $this->assertCount(2, $txns);
+        $this->assertSame('Sibling', reset($txns)->note);
+        $this->assertEqualsWithDelta(225, (float) end($txns)->balance, 0.00001);
+    }
+
+    public function test_fixed_discount_goes_to_items_due_first_and_settles_them(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $later = manager::create_item($user->id, 'Later', 100, 'USD', time() + 30 * DAYSECS);
+        $first = manager::create_item($user->id, 'First', 40, 'USD', time() - 5 * DAYSECS);
+        $this->assertTrue(manager::has_overdue_debt($user->id));
+
+        $total = manager::give_discount($user->id, [$first->id, $later->id], false, 60);
+        $this->assertEqualsWithDelta(60, $total, 0.00001);
+        $this->assertEquals(manager::STATUS_WAIVED, manager::get_item($first->id)->status);
+        $this->assertEqualsWithDelta(80, manager::get_remaining(manager::get_item($later->id)), 0.00001);
+        $this->assertFalse(manager::has_overdue_debt($user->id));
+
+        // More than is left: only what is left is taken off.
+        $this->assertEqualsWithDelta(80, manager::give_discount($user->id, [$later->id], false, 500), 0.00001);
+        $this->assertFalse(manager::has_debt($user->id));
+    }
+
+    public function test_discount_rejects_bad_values_and_other_users_items(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $other = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($other->id, 'Other', 100, 'USD', time());
+        $this->assertEqualsWithDelta(0, manager::give_discount($user->id, [$item->id], true, 50), 0.00001);
+        $this->assertEqualsWithDelta(100, manager::get_balance($other->id, 'USD'), 0.00001);
+
+        foreach ([[true, 0], [true, 101], [false, -5]] as [$percent, $value]) {
+            try {
+                manager::give_discount($other->id, [$item->id], $percent, $value);
+                $this->fail('Expected an exception');
+            } catch (\coding_exception $e) {
+                $this->assertEqualsWithDelta(100, manager::get_balance($other->id, 'USD'), 0.00001);
+            }
+        }
+    }
+
+    public function test_amount_cannot_go_below_paid_and_discount(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($user->id, 'Fee', 100, 'USD', time());
+        manager::give_discount($user->id, [$item->id], false, 30);
+        manager::record_payment($user->id, 20, 'USD');
+
+        manager::update_item($item->id, 'Fee', 60, time(), '');
+        $this->assertEqualsWithDelta(10, manager::get_balance($user->id, 'USD'), 0.00001);
+        try {
+            manager::update_item($item->id, 'Fee', 40, time(), '');
+            $this->fail('Expected an exception');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('amountbelowpaid', $e->errorcode);
+        }
+        manager::update_item($item->id, 'Fee', 50, time(), '');
+        $this->assertEquals(manager::STATUS_PAID, manager::get_item($item->id)->status);
+    }
+
+    public function test_pass(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $this->assertNull(manager::get_pass($user->id));
+
+        manager::set_pass($user->id, time() + DAYSECS, 'Waiting for the bank');
+        $this->assertSame('Waiting for the bank', manager::get_pass($user->id)->note);
+        manager::set_pass($user->id, time() + 2 * DAYSECS, 'Longer');
+        $this->assertSame('Longer', manager::get_pass($user->id)->note);
+
+        manager::set_pass($user->id, time() - 1, 'Expired');
+        $this->assertNull(manager::get_pass($user->id));
+
+        manager::set_pass($user->id, time() + DAYSECS, 'Again');
+        manager::remove_pass($user->id);
+        $this->assertNull(manager::get_pass($user->id));
+    }
 }

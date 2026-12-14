@@ -240,5 +240,47 @@ function xmldb_local_debt_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026121400, 'local', 'debt');
     }
 
+    if ($oldversion < 2026121401) {
+        // Late fees of fees, discounts on items and temporary access passes.
+        $table = new xmldb_table('local_debt_fee');
+        $fields = [
+            new xmldb_field('latefeetype', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'none', 'active'),
+            new xmldb_field('latefeevalue', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0', 'latefeetype'),
+            new xmldb_field('latefeedays', XMLDB_TYPE_INTEGER, '5', null, XMLDB_NOTNULL, null, '0', 'latefeevalue'),
+        ];
+        foreach ($fields as $field) {
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+
+        $table = new xmldb_table('local_debt_item');
+        $field = new xmldb_field('parentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'instalmentid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+            $dbman->add_key($table, new xmldb_key('parentid', XMLDB_KEY_FOREIGN, ['parentid'], 'local_debt_item', ['id']));
+        }
+        $field = new xmldb_field('discount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0', 'amount');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $table = new xmldb_table('local_debt_pass');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('timeuntil', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('note', XMLDB_TYPE_TEXT, null, null, null, null, null);
+        $table->add_field('usermodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN_UNIQUE, ['userid'], 'user', ['id']);
+        $table->add_key('usermodified', XMLDB_KEY_FOREIGN, ['usermodified'], 'user', ['id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026121401, 'local', 'debt');
+    }
+
     return true;
 }

@@ -98,7 +98,11 @@ if (!$balances) {
     echo $OUTPUT->continue_button(new moodle_url('/my/'));
 } else {
     if (\local_debt\local\access::is_enabled()) {
-        if (manager::has_overdue_debt($USER->id)) {
+        $pass = manager::get_pass($USER->id);
+        if ($pass && manager::has_overdue_debt($USER->id)) {
+            $status = get_string('statuspass', 'local_debt', userdate($pass->timeuntil, get_string('strftimedate', 'langconfig')));
+            $type = \core\output\notification::NOTIFY_WARNING;
+        } else if (manager::has_overdue_debt($USER->id)) {
             $status = get_string('statusblocked', 'local_debt');
             $type = \core\output\notification::NOTIFY_ERROR;
         } else {

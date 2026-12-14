@@ -123,6 +123,25 @@ class fee_form extends \moodleform {
         $mform->setDefault('roleid', fee::get_default_roleid());
         $mform->hideIf('roleid', 'targettype', 'neq', fee::TARGET_COURSE);
 
+        $mform->addElement('header', 'latefeeheader', get_string('latefee', 'local_debt'));
+        $latetypes = [
+            fee::LATE_NONE => get_string('latefee_none', 'local_debt'),
+            fee::LATE_FIXED => get_string('latefee_fixed', 'local_debt'),
+            fee::LATE_PERCENT => get_string('latefee_percent', 'local_debt'),
+        ];
+        $mform->addElement('select', 'latefeetype', get_string('latefeetype', 'local_debt'), $latetypes);
+        $mform->addHelpButton('latefeetype', 'latefeetype', 'local_debt');
+        $mform->addElement('float', 'latefeevalue', get_string('latefeevalue', 'local_debt'));
+        $mform->setDefault('latefeevalue', 0);
+        $mform->hideIf('latefeevalue', 'latefeetype', 'eq', fee::LATE_NONE);
+        $mform->addElement('text', 'latefeedays', get_string('latefeedays', 'local_debt'), ['size' => 5]);
+        $mform->setType('latefeedays', PARAM_INT);
+        $mform->setDefault('latefeedays', 0);
+        $mform->addHelpButton('latefeedays', 'latefeedays', 'local_debt');
+        $mform->hideIf('latefeedays', 'latefeetype', 'eq', fee::LATE_NONE);
+
+        $mform->addElement('header', 'statusheader', get_string('status'));
+        $mform->setExpanded('statusheader');
         $mform->addElement('advcheckbox', 'active', get_string('feeactive', 'local_debt'));
         $mform->setDefault('active', 1);
         $mform->addHelpButton('active', 'feeactive', 'local_debt');
@@ -195,6 +214,17 @@ class fee_form extends \moodleform {
                 $errors['instamount[0]'] = get_string('noinstalments', 'local_debt');
             }
         }
+        $latetype = $data['latefeetype'] ?? fee::LATE_NONE;
+        if ($latetype !== fee::LATE_NONE) {
+            $value = (float) ($data['latefeevalue'] ?? 0);
+            if (!is_finite($value) || $value <= 0 || ($latetype === fee::LATE_PERCENT && $value > 100)) {
+                $error = $latetype === fee::LATE_PERCENT ? 'invalidpercent' : 'invalidamount';
+                $errors['latefeevalue'] = get_string($error, 'local_debt');
+            }
+            if ((int) ($data['latefeedays'] ?? 0) < 0) {
+                $errors['latefeedays'] = get_string('invaliddays', 'local_debt');
+            }
+        }
         $targettype = $data['targettype'] ?? fee::TARGET_NONE;
         if ($targettype === fee::TARGET_COHORT && empty($data['cohortid'])) {
             $errors['cohortid'] = get_string('required');
@@ -228,6 +258,9 @@ class fee_form extends \moodleform {
             'targetid' => 0,
             'roleid' => 0,
             'active' => (int) $data->active,
+            'latefeetype' => $data->latefeetype ?? fee::LATE_NONE,
+            'latefeevalue' => (float) ($data->latefeevalue ?? 0),
+            'latefeedays' => (int) ($data->latefeedays ?? 0),
         ];
         if ($data->targettype === fee::TARGET_COHORT) {
             $fee->targetid = (int) $data->cohortid;

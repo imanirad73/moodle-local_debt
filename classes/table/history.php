@@ -112,7 +112,9 @@ class history extends \table_sql {
     public function col_amount($row): string {
         $amount = (float) $row->amount;
         $formatted = manager::format_amount(abs($amount), $row->currency);
-        $lowers = [manager::TXN_PAYMENT, manager::TXN_MANUALPAYMENT, manager::TXN_WAIVE, manager::TXN_CANCEL];
+        $lowers = [
+            manager::TXN_PAYMENT, manager::TXN_MANUALPAYMENT, manager::TXN_DISCOUNT, manager::TXN_WAIVE, manager::TXN_CANCEL,
+        ];
         if (in_array($row->type, $lowers, true) || $amount < 0) {
             return '−' . $formatted;
         }

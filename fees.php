@@ -90,7 +90,8 @@ foreach ($fees as $fee) {
     $table->data[] = [
         $name,
         html_writer::div(html_writer::tag('strong', manager::format_amount(fee::get_total($fee), $fee->currency))) .
-            html_writer::alist($instalments, ['class' => 'list-unstyled small mb-0']),
+            html_writer::alist($instalments, ['class' => 'list-unstyled small mb-0']) .
+            ($fee->latefeetype !== fee::LATE_NONE ? html_writer::div(fee::describe_late_fee($fee), 'small text-muted') : ''),
         fee::describe_target($fee),
         get_string('userschargedsummary', 'local_debt', $summary),
         manager::format_amount($summary->outstanding, $fee->currency),

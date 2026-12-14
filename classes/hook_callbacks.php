@@ -25,7 +25,7 @@ namespace local_debt;
  */
 class hook_callbacks {
     /**
-     * Adds "Charge users" to the bulk user actions.
+     * Adds "Charge users" and "Give a discount" to the bulk user actions.
      *
      * @param \core_user\hook\extend_bulk_user_actions $hook
      */
@@ -34,6 +34,10 @@ class hook_callbacks {
             $hook->add_action('local_debt_charge', new \action_link(
                 new \moodle_url('/local/debt/charge.php'),
                 get_string('chargeusers', 'local_debt')
+            ), get_string('pluginname', 'local_debt'));
+            $hook->add_action('local_debt_discount', new \action_link(
+                new \moodle_url('/local/debt/discount.php'),
+                get_string('givediscount', 'local_debt')
             ), get_string('pluginname', 'local_debt'));
         }
     }

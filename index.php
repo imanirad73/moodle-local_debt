@@ -52,12 +52,17 @@ echo $OUTPUT->heading(get_string('debtors', 'local_debt'));
 
 if (has_capability('local/debt:manage', $context)) {
     echo $OUTPUT->paragraph(get_string('chargeusers_help', 'local_debt'));
-    echo $OUTPUT->single_button(
-        new moodle_url('/admin/user/user_bulk.php'),
-        get_string('chargeusers', 'local_debt'),
-        'get',
-        ['type' => single_button::BUTTON_PRIMARY]
-    );
+    $buttons = [
+        $OUTPUT->single_button(
+            new moodle_url('/admin/user/user_bulk.php'),
+            get_string('chargeusers', 'local_debt'),
+            'get',
+            ['type' => single_button::BUTTON_PRIMARY]
+        ),
+        $OUTPUT->single_button(new moodle_url('/local/debt/import.php'), get_string('importcharges', 'local_debt'), 'get'),
+    ];
+    $buttons = implode('', array_map(fn($button) => html_writer::div($button, 'mr-2 me-2 mb-2'), $buttons));
+    echo html_writer::div($buttons, 'd-flex flex-wrap mb-3');
 }
 
 // Filters. Each one keeps the others.
