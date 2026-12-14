@@ -188,4 +188,31 @@ final class provider_test extends provider_testcase {
         $this->assertFalse($DB->record_exists('payments', ['id' => $paymentid]));
         $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user1->id]));
     }
+
+    public function test_credit_and_payments_for_others(): void {
+        global $DB;
+        $context = \context_system::instance();
+        manager::record_payment($this->user1->id, 100, 'USD');
+        payment_request::get_or_create($this->user2->id, 'EUR', 50, $this->user3->id);
+
+        $contextlist = new approved_contextlist($this->user1, 'local_debt', [$context->id]);
+        provider::export_user_data($contextlist);
+        $data = writer::with_context($context)->get_data([get_string('pluginname', 'local_debt')]);
+        $this->assertEquals(40, $data->credit[0]['amount']);
+
+        // The payer is found and exported too.
+        $this->assertCount(1, provider::get_contexts_for_userid($this->user3->id));
+        writer::reset();
+        provider::export_user_data(new approved_contextlist($this->user3, 'local_debt', [$context->id]));
+        $data = writer::with_context($context)->get_data([get_string('pluginname', 'local_debt')]);
+        $this->assertCount(1, $data->paymentsforothers);
+
+        provider::delete_data_for_user(new approved_contextlist($this->user1, 'local_debt', [$context->id]));
+        $this->assertFalse($DB->record_exists('local_debt_credit', ['userid' => $this->user1->id]));
+        $this->assertEquals(0, $DB->count_records('local_debt_alloc'));
+
+        provider::delete_data_for_user(new approved_contextlist($this->user3, 'local_debt', [$context->id]));
+        $this->assertFalse($DB->record_exists('local_debt_payreq', ['payerid' => $this->user3->id]));
+        $this->assertTrue($DB->record_exists('local_debt_payreq', ['userid' => $this->user2->id]));
+    }
 }

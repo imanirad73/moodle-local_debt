@@ -96,6 +96,6 @@ $filters[] = $OUTPUT->render($select);
 $filters = array_map(fn($filter) => html_writer::div($filter, 'mr-4 me-4 mb-2'), $filters);
 echo html_writer::div(implode('', $filters), 'd-flex flex-wrap my-3');
 
-$table->out(50, true);
+$table->out(50, false);
 
 echo $OUTPUT->footer();

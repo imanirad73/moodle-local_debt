@@ -262,4 +262,55 @@ final class service_provider_test extends \advanced_testcase {
         set_config('paymentaccount', 0, 'local_debt');
         $this->assertFalse(payment_request::is_currency_payable('USD'));
     }
+
+    /**
+     * Creates a parent who may pay for a child, through a role in the child's user context.
+     *
+     * @param int $childid
+     * @return \stdClass The parent.
+     */
+    private function create_parent(int $childid): \stdClass {
+        $parent = $this->getDataGenerator()->create_user();
+        $roleid = $this->getDataGenerator()->create_role(['shortname' => 'parent' . $childid]);
+        set_role_contextlevels($roleid, [CONTEXT_USER]);
+        $context = \context_user::instance($childid);
+        assign_capability('local/debt:payforchild', CAP_ALLOW, $roleid, $context->id);
+        role_assign($roleid, $parent->id, $context->id);
+        return $parent;
+    }
+
+    public function test_parent_pays_for_child(): void {
+        $child = $this->getDataGenerator()->create_user();
+        $other = $this->getDataGenerator()->create_user();
+        $parent = $this->create_parent($child->id);
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($child->id, 100, 'USD');
+
+        $this->assertTrue(payment_request::can_pay_for($parent->id, $child->id));
+        $this->assertFalse(payment_request::can_pay_for($parent->id, $other->id));
+        $this->assertFalse(payment_request::can_pay_for($child->id, $parent->id));
+        $this->assertEquals([$child->id], array_keys(payment_request::get_children($parent->id)));
+        $this->assertEmpty(payment_request::get_children($other->id));
+
+        $request = payment_request::get_or_create($child->id, 'USD', 100, $parent->id);
+        $this->assertEquals($parent->id, $request->payerid);
+        $this->assertNotEquals($request->id, payment_request::get_or_create($child->id, 'USD', 100)->id);
+
+        $this->setUser($parent);
+        $this->assertEqualsWithDelta(100, service_provider::get_payable('debt', $request->id)->get_amount(), 0.00001);
+        $successurl = service_provider::get_success_url('debt', $request->id)->out(false);
+        $this->assertStringContainsString('userid=' . $child->id, $successurl);
+        $this->setUser($other);
+        try {
+            service_provider::get_payable('debt', $request->id);
+            $this->fail('Expected an exception');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('invalidpaymentrequest', $e->errorcode);
+        }
+
+        // The gateway reports the parent as the payer; the child's debt is paid.
+        $this->assertFalse(service_provider::deliver_order('debt', $request->id, 0, $other->id));
+        $paymentid = $this->create_payment($parent->id, $request->id, 100);
+        $this->assertTrue(service_provider::deliver_order('debt', $request->id, $paymentid, $parent->id));
+        $this->assertFalse(manager::has_debt($child->id));
+    }
 }

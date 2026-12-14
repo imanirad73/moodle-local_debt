@@ -234,7 +234,14 @@ class access {
             }
             $context = context_course::instance($courseid, IGNORE_MISSING);
         }
-        if (!$context || !self::is_blocked($userid)) {
+        if (!$context) {
+            return false;
+        }
+        $coursecontext = $context->get_course_context(false);
+        $courseid = $coursecontext ? (int) $coursecontext->instanceid : 0;
+        $blocked = manager::has_overdue_debt($userid)
+            || ($courseid && in_array($courseid, manager::get_blocked_courses($userid), true));
+        if (!$blocked || manager::get_pass($userid)) {
             return false;
         }
         return !self::is_exempt($userid, $context);

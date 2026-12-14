@@ -68,11 +68,32 @@ if ($balances) {
     );
     if (\local_debt\local\access::is_exempt($user->id)) {
         echo $OUTPUT->notification(get_string('userisexempt', 'local_debt'), \core\output\notification::NOTIFY_INFO, false);
-    } else if (\local_debt\local\access::is_blocked($user->id) && \local_debt\local\access::is_enabled()) {
-        echo $OUTPUT->notification(get_string('userisblocked', 'local_debt'), \core\output\notification::NOTIFY_ERROR, false);
+    } else if (\local_debt\local\access::is_enabled() && !manager::get_pass($user->id)) {
+        if (manager::has_overdue_debt($user->id)) {
+            echo $OUTPUT->notification(get_string('userisblocked', 'local_debt'), \core\output\notification::NOTIFY_ERROR, false);
+        } else if ($blockedcourses = manager::get_blocked_courses($user->id)) {
+            $names = array_map(fn($id) => format_string(get_course($id)->fullname), $blockedcourses);
+            echo $OUTPUT->notification(
+                get_string('userisblockedcourses', 'local_debt', implode(', ', $names)),
+                \core\output\notification::NOTIFY_ERROR,
+                false
+            );
+        }
     }
 } else {
     echo $OUTPUT->notification(get_string('nobalance', 'local_debt'), \core\output\notification::NOTIFY_INFO, false);
+}
+$credits = manager::get_credits($user->id);
+if ($credits) {
+    $parts = [];
+    foreach ($credits as $code => $credit) {
+        $parts[] = manager::format_amount($credit, $code);
+    }
+    echo $OUTPUT->notification(
+        get_string('usercredit', 'local_debt', implode(', ', $parts)),
+        \core\output\notification::NOTIFY_INFO,
+        false
+    );
 }
 $pass = manager::get_pass($user->id);
 if ($pass) {
@@ -106,6 +127,13 @@ if ($canmanage) {
         $buttons[] = $OUTPUT->single_button(
             new moodle_url('/local/debt/discount.php', ['userid' => $user->id]),
             get_string('givediscount', 'local_debt'),
+            'get'
+        );
+    }
+    if ($credits) {
+        $buttons[] = $OUTPUT->single_button(
+            new moodle_url('/local/debt/refund.php', ['userid' => $user->id]),
+            get_string('refund', 'local_debt'),
             'get'
         );
     }
@@ -159,9 +187,6 @@ if (!$items) {
             $actions = [];
             if ($open) {
                 foreach (['edit', 'waive', 'cancel'] as $action) {
-                    if ($action === 'cancel' && (float) $item->paid > manager::EPSILON) {
-                        continue;
-                    }
                     $actions[] = html_writer::link(
                         new moodle_url('/local/debt/item.php', ['id' => $item->id, 'action' => $action]),
                         get_string('action_' . $action, 'local_debt')

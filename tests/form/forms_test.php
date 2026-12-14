@@ -83,7 +83,8 @@ final class forms_test extends \advanced_testcase {
 
         $this->assertEmpty($form->validation(['amount' => 100] + $base, []));
         $this->assertEmpty($form->validation(['amount' => 1] + $base, []));
-        $this->assertArrayHasKey('amount', $form->validation(['amount' => 101] + $base, []));
+        // More than is owed is kept as credit.
+        $this->assertEmpty($form->validation(['amount' => 101] + $base, []));
         $this->assertArrayHasKey('amount', $form->validation(['amount' => 0] + $base, []));
         $this->assertArrayHasKey('currency', $form->validation(['amount' => 10, 'currency' => 'EUR'] + $base, []));
     }

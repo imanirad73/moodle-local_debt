@@ -71,11 +71,8 @@ class payment_form extends \moodleform {
             return $errors;
         }
         $amount = (float) ($data['amount'] ?? 0);
-        $balance = manager::get_balance((int) $this->_customdata['userid'], $currency);
         if (!is_finite($amount) || $amount <= 0) {
             $errors['amount'] = get_string('invalidamount', 'local_debt');
-        } else if ($amount > $balance + manager::EPSILON) {
-            $errors['amount'] = get_string('amountoverbalance', 'local_debt', manager::format_amount($balance, $currency));
         }
         return $errors;
     }

@@ -75,6 +75,7 @@ class provider implements
         ], 'privacy:metadata:local_debt_txn');
         $collection->add_database_table('local_debt_payreq', [
             'userid' => 'privacy:metadata:local_debt_payreq:userid',
+            'payerid' => 'privacy:metadata:local_debt_payreq:payerid',
             'currency' => 'privacy:metadata:local_debt_payreq:currency',
             'amount' => 'privacy:metadata:local_debt_payreq:amount',
             'status' => 'privacy:metadata:local_debt_payreq:status',
@@ -89,6 +90,17 @@ class provider implements
             'usermodified' => 'privacy:metadata:local_debt_pass:usermodified',
             'timecreated' => 'privacy:metadata:local_debt_pass:timecreated',
         ], 'privacy:metadata:local_debt_pass');
+        $collection->add_database_table('local_debt_credit', [
+            'userid' => 'privacy:metadata:local_debt_credit:userid',
+            'currency' => 'privacy:metadata:local_debt_credit:currency',
+            'amount' => 'privacy:metadata:local_debt_credit:amount',
+            'timemodified' => 'privacy:metadata:local_debt_credit:timemodified',
+        ], 'privacy:metadata:local_debt_credit');
+        $collection->add_database_table('local_debt_alloc', [
+            'txnid' => 'privacy:metadata:local_debt_alloc:txnid',
+            'itemid' => 'privacy:metadata:local_debt_alloc:itemid',
+            'amount' => 'privacy:metadata:local_debt_alloc:amount',
+        ], 'privacy:metadata:local_debt_alloc');
         $collection->add_subsystem_link('core_payment', [], 'privacy:metadata:core_payment');
         $collection->add_subsystem_link('core_message', [], 'privacy:metadata:core_message');
         return $collection;
@@ -102,7 +114,8 @@ class provider implements
         if (
             $DB->record_exists_select('local_debt_item', 'userid = :u1 OR usermodified = :u2', $params)
                 || $DB->record_exists_select('local_debt_txn', 'userid = :u1 OR usermodified = :u2', $params)
-                || $DB->record_exists('local_debt_payreq', ['userid' => $userid])
+                || $DB->record_exists_select('local_debt_payreq', 'userid = :u1 OR payerid = :u2', $params)
+                || $DB->record_exists('local_debt_credit', ['userid' => $userid])
                 || $DB->record_exists('local_debt_fee', ['usermodified' => $userid])
                 || $DB->record_exists_select('local_debt_pass', 'userid = :u1 OR usermodified = :u2', $params)
         ) {
@@ -131,6 +144,8 @@ class provider implements
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_txn}', []);
         $userlist->add_from_sql('usermodified', 'SELECT usermodified FROM {local_debt_txn} WHERE usermodified > 0', []);
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_payreq}', []);
+        $userlist->add_from_sql('payerid', 'SELECT payerid FROM {local_debt_payreq} WHERE payerid IS NOT NULL', []);
+        $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_credit}', []);
         $userlist->add_from_sql('userid', 'SELECT userid FROM {local_debt_pass}', []);
         $userlist->add_from_sql('usermodified', 'SELECT usermodified FROM {local_debt_pass} WHERE usermodified > 0', []);
     }
@@ -202,6 +217,25 @@ class provider implements
             ];
         }
 
+        $credits = [];
+        foreach ($DB->get_records('local_debt_credit', ['userid' => $userid], 'currency') as $record) {
+            $credits[] = [
+                'currency' => $record->currency,
+                'amount' => \core_payment\helper::get_rounded_cost((float) $record->amount, $record->currency),
+                'timemodified' => transform::datetime($record->timemodified),
+            ];
+        }
+
+        $forothers = [];
+        foreach ($DB->get_records('local_debt_payreq', ['payerid' => $userid], 'timecreated, id') as $record) {
+            $forothers[] = [
+                'currency' => $record->currency,
+                'amount' => \core_payment\helper::get_rounded_cost((float) $record->amount, $record->currency),
+                'paid' => transform::yesno($record->status == \local_debt\local\payment_request::STATUS_PAID),
+                'timecreated' => transform::datetime($record->timecreated),
+            ];
+        }
+
         $pass = null;
         if ($record = $DB->get_record('local_debt_pass', ['userid' => $userid])) {
             $pass = [
@@ -214,11 +248,13 @@ class provider implements
         $changedbyuser = $DB->count_records('local_debt_txn', ['usermodified' => $userid])
             + $DB->count_records('local_debt_pass', ['usermodified' => $userid]);
 
-        if ($items || $history || $requests || $pass || $changedbyuser) {
+        if ($items || $history || $requests || $credits || $forothers || $pass || $changedbyuser) {
             writer::with_context($context)->export_data($subcontext, (object) [
                 'items' => $items,
                 'history' => $history,
                 'paymentrequests' => $requests,
+                'credit' => $credits,
+                'paymentsforothers' => $forothers,
                 'accesspass' => $pass,
                 'changesmadebyuser' => $changedbyuser,
             ]);
@@ -235,8 +271,10 @@ class provider implements
             'SELECT id FROM {payments} WHERE component = :component',
             ['component' => 'local_debt']
         );
+        $DB->delete_records('local_debt_alloc');
         $DB->delete_records('local_debt_item');
         $DB->delete_records('local_debt_txn');
+        $DB->delete_records('local_debt_credit');
         $DB->delete_records('local_debt_payreq');
         $DB->delete_records('local_debt_pass');
         \cache::make('local_debt', 'debtors')->purge();
@@ -282,7 +320,13 @@ class provider implements
             );
             return;
         }
+        $DB->delete_records_select(
+            'local_debt_alloc',
+            "txnid IN (SELECT id FROM {local_debt_txn} WHERE userid {$insql})",
+            $params
+        );
         $DB->delete_records_select('local_debt_item', "userid {$insql}", $params);
+        $DB->delete_records_select('local_debt_credit', "userid {$insql}", $params);
         $DB->delete_records_select('local_debt_txn', "userid {$insql}", $params);
         $DB->delete_records_select('local_debt_payreq', "userid {$insql}", $params);
         $DB->delete_records_select('local_debt_pass', "userid {$insql}", $params);
@@ -291,6 +335,7 @@ class provider implements
         $DB->set_field_select('local_debt_fee', 'usermodified', 0, "usermodified {$insql}", $params);
         $DB->set_field_select('local_debt_txn', 'usermodified', 0, "usermodified {$insql}", $params);
         $DB->set_field_select('local_debt_pass', 'usermodified', 0, "usermodified {$insql}", $params);
+        $DB->set_field_select('local_debt_payreq', 'payerid', null, "payerid {$insql}", $params);
         foreach ($userids as $userid) {
             \local_debt\manager::purge_cache($userid);
         }

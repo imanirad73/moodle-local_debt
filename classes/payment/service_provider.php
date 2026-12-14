@@ -38,8 +38,8 @@ class service_provider implements \core_payment\local\callback\service_provider 
         global $USER;
         self::check_area($paymentarea);
         $request = payment_request::get_pending($itemid);
-        // Only the owner may see or pay a request. Gateway callbacks without a session are still allowed.
-        if (isloggedin() && !isguestuser() && (int) $request->userid !== (int) $USER->id) {
+        // Only who owes it or who pays it may see or pay a request. Gateway callbacks without a session are still allowed.
+        if (isloggedin() && !isguestuser() && !payment_request::is_own($request, (int) $USER->id)) {
             throw new \moodle_exception('invalidpaymentrequest', 'local_debt');
         }
         $accountid = payment_request::get_account_id();
@@ -61,7 +61,13 @@ class service_provider implements \core_payment\local\callback\service_provider 
      * @return \moodle_url
      */
     public static function get_success_url(string $paymentarea, int $itemid): \moodle_url {
-        return new \moodle_url('/local/debt/pay.php', ['paid' => 1]);
+        global $DB;
+        $params = ['paid' => 1];
+        $request = $DB->get_record('local_debt_payreq', ['id' => $itemid]);
+        if ($request && $request->payerid) {
+            $params['userid'] = $request->userid;
+        }
+        return new \moodle_url('/local/debt/pay.php', $params);
     }
 
     /**

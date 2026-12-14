@@ -59,3 +59,27 @@ Feature: Managers give discounts, let users keep access for a while and import c
     And I press "Import 1 charge(s)"
     And I should see "1 charge(s) have been imported."
     And I should see "Sara Second"
+
+  Scenario: A payment above what is owed becomes credit, with a receipt, and can be refunded
+    Given I am on the "student1" "local_debt > user balance" page logged in as "admin"
+    And I press "Record a payment"
+    And I set the following fields to these values:
+      | Amount received | 150          |
+      | Note            | Paid in cash |
+    And I press "Record a payment"
+    And I should see "Credit:"
+    When I click on "Receipt" "link" in the "Paid in cash" "table_row"
+    Then I should see "Receipt number"
+    And I should see "Sam Student"
+    And I should see "Tuition"
+    And I should see "Kept as credit:"
+    And I should see "30.00"
+    And I am on the "student1" "local_debt > user balance" page
+    And I press "Refund credit"
+    And I set the following fields to these values:
+      | Amount paid back | 30            |
+      | Note             | Cash returned |
+    And I press "Refund credit"
+    And I should see "The refund has been recorded."
+    And "Refund credit" "button" should not exist
+    And I should see "Cash returned"

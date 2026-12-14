@@ -53,4 +53,11 @@ $capabilities = [
             'teacher' => CAP_ALLOW,
         ],
     ],
+    // See and pay what another user owes, given to a parent in the user context of their child.
+    'local/debt:payforchild' => [
+        'riskbitmask' => RISK_PERSONAL,
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_USER,
+        'archetypes' => [],
+    ],
 ];

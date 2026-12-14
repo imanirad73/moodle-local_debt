@@ -46,6 +46,12 @@ class fee {
     /** @var string Instalments fall due a number of days after the user is charged. */
     public const DUE_RELATIVE = 'relative';
 
+    /** @var string An overdue payment blocks the whole site. */
+    public const BLOCK_SITE = 'site';
+
+    /** @var string An overdue payment of a course fee blocks only that course. */
+    public const BLOCK_COURSE = 'course';
+
     /** @var string No late fee. */
     public const LATE_NONE = 'none';
 
@@ -147,6 +153,7 @@ class fee {
             'latefeetype' => self::LATE_NONE,
             'latefeevalue' => 0,
             'latefeedays' => 0,
+            'blockscope' => self::BLOCK_SITE,
             'timemodified' => $now,
             'usermodified' => (int) $USER->id,
         ];
@@ -156,6 +163,9 @@ class fee {
             $fee->latefeetype = $latetype;
             $fee->latefeevalue = $latetype === self::LATE_PERCENT ? min(100.0, $latevalue) : $latevalue;
             $fee->latefeedays = max(0, (int) ($data->latefeedays ?? 0));
+        }
+        if ($fee->targettype === self::TARGET_COURSE && ($data->blockscope ?? '') === self::BLOCK_COURSE) {
+            $fee->blockscope = self::BLOCK_COURSE;
         }
         if ($fee->targettype === self::TARGET_NONE) {
             $fee->targetid = 0;
@@ -194,6 +204,8 @@ class fee {
             }
         }
         $transaction->allow_commit();
+        // What the fee blocks may have changed for everybody who owes it.
+        \cache::make('local_debt', 'debtors')->purge();
         return $fee->id;
     }
 

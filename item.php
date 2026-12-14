@@ -43,9 +43,6 @@ if ((int) $item->status !== manager::STATUS_OPEN) {
 if (!in_array($action, ['edit', 'waive', 'cancel'], true)) {
     throw new moodle_exception('invalidaction', 'local_debt', $return);
 }
-if ($action === 'cancel' && (float) $item->paid > manager::EPSILON) {
-    throw new moodle_exception('cannotcancelpaid', 'local_debt', $return);
-}
 
 // The form sends the item and the action itself.
 $formurl = new moodle_url('/local/debt/item.php');
@@ -56,6 +53,7 @@ if ($action === 'edit') {
         'title' => format_string($item->title),
         'amount' => manager::format_amount(manager::get_remaining($item), $item->currency),
         'user' => fullname($user),
+        'paid' => manager::format_amount((float) $item->paid, $item->currency),
     ]]);
 }
 

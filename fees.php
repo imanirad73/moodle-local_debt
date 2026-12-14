@@ -92,7 +92,9 @@ foreach ($fees as $fee) {
         html_writer::div(html_writer::tag('strong', manager::format_amount(fee::get_total($fee), $fee->currency))) .
             html_writer::alist($instalments, ['class' => 'list-unstyled small mb-0']) .
             ($fee->latefeetype !== fee::LATE_NONE ? html_writer::div(fee::describe_late_fee($fee), 'small text-muted') : ''),
-        fee::describe_target($fee),
+        fee::describe_target($fee) . ($fee->blockscope === fee::BLOCK_COURSE
+            ? html_writer::div(get_string('blockscope_course', 'local_debt'), 'small text-muted')
+            : ''),
         get_string('userschargedsummary', 'local_debt', $summary),
         manager::format_amount($summary->outstanding, $fee->currency),
         implode(' | ', $actions),

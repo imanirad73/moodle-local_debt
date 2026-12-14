@@ -149,29 +149,68 @@ class payment_request {
     }
 
     /**
+     * Whether a user may pay what another user owes: themselves, or a child they are a parent of.
+     *
+     * A parent is given local/debt:payforchild in the user context of the child, through a role such as "Parent".
+     *
+     * @param int $payerid
+     * @param int $userid
+     * @return bool
+     */
+    public static function can_pay_for(int $payerid, int $userid): bool {
+        if ($payerid === $userid) {
+            return true;
+        }
+        $context = \context_user::instance($userid, IGNORE_MISSING);
+        return $context && $payerid > 0 && has_capability('local/debt:payforchild', $context, $payerid);
+    }
+
+    /**
+     * Returns the users whose debts a user may pay, such as the children of a parent.
+     *
+     * @param int $payerid
+     * @return stdClass[] Users, by id.
+     */
+    public static function get_children(int $payerid): array {
+        global $DB;
+        $fields = implode(', ', array_map(fn($field) => 'u.' . $field, \core_user\fields::get_name_fields()));
+        $sql = "SELECT DISTINCT u.id, {$fields}
+                  FROM {role_assignments} ra
+                  JOIN {context} ctx ON ctx.id = ra.contextid AND ctx.contextlevel = :userlevel
+                  JOIN {user} u ON u.id = ctx.instanceid AND u.deleted = 0
+                 WHERE ra.userid = :payerid AND u.id <> :self";
+        $users = $DB->get_records_sql($sql, ['userlevel' => CONTEXT_USER, 'payerid' => $payerid, 'self' => $payerid]);
+        return array_filter($users, fn($user) => self::can_pay_for($payerid, (int) $user->id));
+    }
+
+    /**
      * Returns a pending request for this amount, creating it when needed.
      *
-     * @param int $userid
+     * @param int $userid User who owes the amount.
      * @param string $currency
      * @param float $amount
+     * @param int|null $payerid User who pays it for them, such as a parent; null when they pay themselves.
      * @return stdClass
      */
-    public static function get_or_create(int $userid, string $currency, float $amount): stdClass {
+    public static function get_or_create(int $userid, string $currency, float $amount, ?int $payerid = null): stdClass {
         global $DB;
         $amount = round($amount, 5);
+        $payerid = $payerid === $userid ? null : $payerid;
         $existing = $DB->get_records('local_debt_payreq', [
             'userid' => $userid,
             'currency' => $currency,
             'status' => self::STATUS_PENDING,
         ], 'id DESC');
         foreach ($existing as $request) {
-            if (abs((float) $request->amount - $amount) < 0.000005) {
+            $samepayer = (int) $request->payerid === (int) $payerid;
+            if ($samepayer && abs((float) $request->amount - $amount) < 0.000005) {
                 return $request;
             }
         }
         $now = time();
         $request = (object) [
             'userid' => $userid,
+            'payerid' => $payerid,
             'currency' => $currency,
             'amount' => $amount,
             'status' => self::STATUS_PENDING,
@@ -215,7 +254,7 @@ class payment_request {
      *
      * @param int $id Request id.
      * @param int $paymentid
-     * @param int $userid User who paid.
+     * @param int $userid User who paid: the user who owes the amount, or the payer of the request.
      * @return bool
      */
     public static function deliver(int $id, int $paymentid, int $userid): bool {
@@ -224,7 +263,7 @@ class payment_request {
         // server callback) wait for each other, so that the second one sees the request as paid.
         return manager::locked('payreq_' . $id, function () use ($DB, $id, $paymentid, $userid): bool {
             $request = $DB->get_record('local_debt_payreq', ['id' => $id]);
-            if (!$request || (int) $request->userid !== $userid) {
+            if (!$request || !in_array($userid, [(int) $request->userid, (int) $request->payerid], true)) {
                 return false;
             }
             if ((int) $request->status === self::STATUS_PAID) {
@@ -240,7 +279,7 @@ class payment_request {
 
             // The request is marked paid in the same transaction as the balance change.
             manager::record_payment(
-                $userid,
+                (int) $request->userid,
                 $amount,
                 $request->currency,
                 $paymentid,
@@ -254,6 +293,17 @@ class payment_request {
             );
             return true;
         });
+    }
+
+    /**
+     * Whether a user may see a request: who owes it or who pays it.
+     *
+     * @param stdClass $request
+     * @param int $userid
+     * @return bool
+     */
+    public static function is_own(stdClass $request, int $userid): bool {
+        return in_array($userid, [(int) $request->userid, (int) $request->payerid], true);
     }
 
     /**

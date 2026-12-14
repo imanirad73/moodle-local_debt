@@ -282,5 +282,51 @@ function xmldb_local_debt_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026121401, 'local', 'debt');
     }
 
+    if ($oldversion < 2026121402) {
+        // What overdue course fees block, payers, credit and payment allocations.
+        $table = new xmldb_table('local_debt_fee');
+        $field = new xmldb_field('blockscope', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'site', 'latefeedays');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $table = new xmldb_table('local_debt_payreq');
+        $field = new xmldb_field('payerid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'userid');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+            $dbman->add_key($table, new xmldb_key('payerid', XMLDB_KEY_FOREIGN, ['payerid'], 'user', ['id']));
+        }
+
+        $table = new xmldb_table('local_debt_credit');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_index('userid-currency', XMLDB_INDEX_UNIQUE, ['userid', 'currency']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_debt_alloc');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('txnid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('itemid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('txnid', XMLDB_KEY_FOREIGN, ['txnid'], 'local_debt_txn', ['id']);
+        $table->add_key('itemid', XMLDB_KEY_FOREIGN, ['itemid'], 'local_debt_item', ['id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        // The cached debt status now also says which courses are blocked.
+        cache_helper::purge_by_definition('local_debt', 'debtors');
+
+        upgrade_plugin_savepoint(true, 2026121402, 'local', 'debt');
+    }
+
     return true;
 }

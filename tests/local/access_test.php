@@ -310,4 +310,37 @@ final class access_test extends \advanced_testcase {
         manager::set_pass($student->id, time() - 1, 'Over');
         $this->assertTrue(access::must_block_course($student->id, $course->id, null));
     }
+
+    public function test_course_fee_can_block_only_its_course(): void {
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $other = $generator->create_course();
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $course->id, 'student');
+        $generator->enrol_user($student->id, $other->id, 'student');
+        $debts = $generator->get_plugin_generator('local_debt');
+        $fee = $debts->create_fee([
+            'targettype' => \local_debt\fee::TARGET_COURSE,
+            'targetid' => $course->id,
+            'roleid' => $generator->create_role(),
+            'blockscope' => \local_debt\fee::BLOCK_COURSE,
+            'instalments' => [['amount' => 100, 'duedate' => time() - 5 * DAYSECS]],
+        ]);
+        \local_debt\fee::charge_user($fee, $student->id);
+
+        $this->assertFalse(manager::has_overdue_debt($student->id));
+        $this->assertSame([(int) $course->id], manager::get_blocked_courses($student->id));
+        $this->assertTrue(access::must_block_course($student->id, $course->id, null));
+        $this->assertFalse(access::must_block_course($student->id, $other->id, null));
+        $this->assertFalse(access::is_blocked($student->id));
+
+        // A one-off charge still blocks the whole site.
+        $debts->charge($student->id, 10, 'USD');
+        $this->assertTrue(access::must_block_course($student->id, $other->id, null));
+
+        // Changing the fee to block the site applies at once.
+        \local_debt\fee::save((object) ['id' => $fee->id, 'name' => $fee->name, 'targettype' => \local_debt\fee::TARGET_COURSE,
+            'targetid' => $course->id, 'roleid' => $fee->roleid, 'active' => 1, 'blockscope' => \local_debt\fee::BLOCK_SITE], []);
+        $this->assertSame([], manager::get_blocked_courses($student->id));
+    }
 }

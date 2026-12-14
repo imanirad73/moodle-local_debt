@@ -123,6 +123,14 @@ class fee_form extends \moodleform {
         $mform->setDefault('roleid', fee::get_default_roleid());
         $mform->hideIf('roleid', 'targettype', 'neq', fee::TARGET_COURSE);
 
+        $scopes = [
+            fee::BLOCK_SITE => get_string('blockscope_site', 'local_debt'),
+            fee::BLOCK_COURSE => get_string('blockscope_course', 'local_debt'),
+        ];
+        $mform->addElement('select', 'blockscope', get_string('blockscope', 'local_debt'), $scopes);
+        $mform->addHelpButton('blockscope', 'blockscope', 'local_debt');
+        $mform->hideIf('blockscope', 'targettype', 'neq', fee::TARGET_COURSE);
+
         $mform->addElement('header', 'latefeeheader', get_string('latefee', 'local_debt'));
         $latetypes = [
             fee::LATE_NONE => get_string('latefee_none', 'local_debt'),
@@ -261,6 +269,7 @@ class fee_form extends \moodleform {
             'latefeetype' => $data->latefeetype ?? fee::LATE_NONE,
             'latefeevalue' => (float) ($data->latefeevalue ?? 0),
             'latefeedays' => (int) ($data->latefeedays ?? 0),
+            'blockscope' => $data->blockscope ?? fee::BLOCK_SITE,
         ];
         if ($data->targettype === fee::TARGET_COHORT) {
             $fee->targetid = (int) $data->cohortid;

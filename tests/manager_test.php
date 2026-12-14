@@ -169,14 +169,6 @@ final class manager_test extends \advanced_testcase {
         $this->assertFalse(manager::has_debt($user->id));
     }
 
-    public function test_cancel_refuses_partly_paid_item(): void {
-        $user = $this->getDataGenerator()->create_user();
-        $item = manager::create_item($user->id, 'Tuition', 100, 'USD', time());
-        manager::record_payment($user->id, 10, 'USD');
-        $this->expectException(\moodle_exception::class);
-        manager::cancel_item($item->id);
-    }
-
     public function test_block_time_follows_grace_period(): void {
         $due = make_timestamp(2026, 10, 1);
         $this->assertSame($due + DAYSECS, manager::get_block_time($due));
@@ -328,5 +320,57 @@ final class manager_test extends \advanced_testcase {
         manager::set_pass($user->id, time() + DAYSECS, 'Again');
         manager::remove_pass($user->id);
         $this->assertNull(manager::get_pass($user->id));
+    }
+
+    public function test_overpayment_is_kept_as_credit_and_used_for_new_items(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $first = manager::create_item($user->id, 'Term 1', 100, 'USD', time());
+        $txn = manager::record_payment($user->id, 130, 'USD', null, 'Cash');
+
+        $this->assertFalse(manager::has_debt($user->id));
+        $this->assertEqualsWithDelta(30, manager::get_credit($user->id, 'USD'), 0.00001);
+        $this->assertSame(['USD' => 30.0], manager::get_credits($user->id));
+        $allocations = manager::get_allocations((int) $txn->id);
+        $this->assertCount(1, $allocations);
+        $this->assertEquals($first->id, $allocations[0]->id);
+        $this->assertEqualsWithDelta(100, (float) $allocations[0]->allocated, 0.00001);
+        $this->assertTrue($DB->record_exists('local_debt_txn', ['userid' => $user->id, 'type' => manager::TXN_CREDIT]));
+
+        // The credit pays the next charge in the same currency, not in another one.
+        manager::create_item($user->id, 'Books', 50, 'EUR', time());
+        $second = manager::create_item($user->id, 'Term 2', 50, 'USD', time());
+        $this->assertEqualsWithDelta(30, (float) manager::get_item($second->id)->paid, 0.00001);
+        $this->assertEqualsWithDelta(20, manager::get_balance($user->id, 'USD'), 0.00001);
+        $this->assertEqualsWithDelta(0, manager::get_credit($user->id, 'USD'), 0.00001);
+
+        $third = manager::create_item($user->id, 'Trip', 10, 'USD', time());
+        $this->assertEqualsWithDelta(0, (float) manager::get_item($third->id)->paid, 0.00001);
+    }
+
+    public function test_cancelling_a_paid_item_keeps_the_payment_as_credit(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($user->id, 'Wrong charge', 100, 'USD', time());
+        manager::record_payment($user->id, 40, 'USD');
+
+        $this->assertTrue(manager::cancel_item($item->id, 'Charged by mistake'));
+        $this->assertEquals(manager::STATUS_CANCELLED, manager::get_item($item->id)->status);
+        $this->assertFalse(manager::has_debt($user->id));
+        $this->assertEqualsWithDelta(40, manager::get_credit($user->id, 'USD'), 0.00001);
+    }
+
+    public function test_refund(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        manager::record_payment($user->id, 50, 'USD');
+        $this->assertEqualsWithDelta(50, manager::get_credit($user->id, 'USD'), 0.00001);
+
+        manager::refund($user->id, 'USD', 20, 'Cash back');
+        $this->assertEqualsWithDelta(30, manager::get_credit($user->id, 'USD'), 0.00001);
+        $txn = $DB->get_record('local_debt_txn', ['userid' => $user->id, 'type' => manager::TXN_REFUND], '*', MUST_EXIST);
+        $this->assertSame('Cash back', $txn->note);
+
+        $this->expectException(\moodle_exception::class);
+        manager::refund($user->id, 'USD', 31);
     }
 }

@@ -74,6 +74,17 @@ class history extends \table_sql {
     }
 
     /**
+     * Sorts changes made at the same second in the order they were made.
+     *
+     * @return string
+     */
+    public function get_sql_sort() {
+        $sort = parent::get_sql_sort();
+        $direction = preg_match('/\btimecreated ASC\b/', $sort) ? 'ASC' : 'DESC';
+        return ($sort ? $sort . ', ' : '') . 't.id ' . $direction;
+    }
+
+    /**
      * Date of the change.
      *
      * @param \stdClass $row
@@ -90,7 +101,15 @@ class history extends \table_sql {
      * @return string
      */
     public function col_type($row): string {
-        return $this->types[$row->type] ?? s($row->type);
+        $type = $this->types[$row->type] ?? s($row->type);
+        if (in_array($row->type, [manager::TXN_PAYMENT, manager::TXN_MANUALPAYMENT], true) && !$this->is_downloading()) {
+            $type .= ' ' . \html_writer::link(
+                new \moodle_url('/local/debt/receipt.php', ['id' => $row->id]),
+                get_string('receipt', 'local_debt'),
+                ['class' => 'small']
+            );
+        }
+        return $type;
     }
 
     /**
@@ -114,7 +133,12 @@ class history extends \table_sql {
         $formatted = manager::format_amount(abs($amount), $row->currency);
         $lowers = [
             manager::TXN_PAYMENT, manager::TXN_MANUALPAYMENT, manager::TXN_DISCOUNT, manager::TXN_WAIVE, manager::TXN_CANCEL,
+            manager::TXN_FROMCREDIT,
         ];
+        // Credit kept or paid back does not change what the user owes.
+        if (in_array($row->type, [manager::TXN_CREDIT, manager::TXN_REFUND], true)) {
+            return $formatted;
+        }
         if (in_array($row->type, $lowers, true) || $amount < 0) {
             return '−' . $formatted;
         }

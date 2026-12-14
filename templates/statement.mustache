@@ -20,6 +20,7 @@
     What the current user owes: the balance per currency and the items of the selected currency.
 
     Context variables required for this template:
+    * intro - optional text above the balances, instead of "Your outstanding balance:"
     * balances - list of balances: amount (formatted), currency, selected, payurl
     * choose - whether there is more than one balance, so the user picks which one to pay
     * hasitems - whether there are items to list
@@ -43,7 +44,7 @@
     }
 }}
 <div class="local_debt-statement mb-3">
-    <p>{{#str}} balanceintro, local_debt {{/str}}</p>
+    <p>{{#intro}}{{.}}{{/intro}}{{^intro}}{{#str}} balanceintro, local_debt {{/str}}{{/intro}}</p>
     <ul class="list-group mb-3">
         {{#balances}}
         <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center{{#selected}} active{{/selected}}"{{#selected}} aria-current="true"{{/selected}}>

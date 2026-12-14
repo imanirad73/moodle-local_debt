@@ -35,6 +35,12 @@ access back as soon as what is due is paid.
 - **Temporary access:** let a blocked user keep access until a date (for example while a bank transfer
   arrives), with the reason.
 - **CSV import** of charges, with a check of every row before anything is imported.
+- **Per-course blocking:** a course fee can block only its own course, so a student who is late with one
+  course keeps access to the rest of the site and their other courses.
+- **Parents pay for their children:** a parent role can see and pay what its children owe.
+- **Credit and refunds:** money paid beyond what a user owes (or paid on a cancelled charge) is kept as credit
+  and used for their next charges; credit can be refunded.
+- **Printable receipts** for every payment, showing what it paid for.
 - **Simple tools for the finance office:** record payments received offline (cash, bank transfer), and edit,
   waive (scholarship) or cancel (charged by mistake) a single item. Every change is kept in a
   history with who made it and why.
@@ -106,10 +112,11 @@ enable a gateway for it and select it in the plugin settings.
 5. Optionally, under **Late payment**, choose a late fee: a fixed amount or a percentage of the instalment,
    charged when an instalment is still not paid a number of days after its due date. Each instalment gets
    at most one late fee; it is a new item, due at once.
-6. Save. Everybody who matches is charged at once, and those who join later are charged when they join.
+6. For a course fee, choose what an overdue payment blocks: the whole site (default) or only that course.
+7. Save. Everybody who matches is charged at once, and those who join later are charged when they join.
 
 Once users have been charged a fee, its currency and instalments are locked; its name, who pays, the late
-fee and whether it is active can still be changed. To stop charging new users,
+fee, what it blocks and whether it is active can still be changed. To stop charging new users,
 make the fee inactive; what users already owe is kept.
 
 ### Charging by hand
@@ -143,7 +150,8 @@ you confirm.
 *Site administration → Users → Debt → Balances* lists everybody who owes something, with the overdue
 amount and the first due date. Open a user to:
 
-- **Record a payment** received offline. It is applied to the items that fall due first.
+- **Record a payment** received offline. It is applied to the items that fall due first; anything above
+  what the user owes is kept as credit.
 - **Edit** an item: its title, amount or due date (for example to give more time).
 - **Give a discount**: a percentage of what is left, or a fixed amount, on one fee or on everything the user
   owes in a currency. A fixed amount is taken off the items that fall due first. To give many users a
@@ -151,16 +159,30 @@ amount and the first due date. Open a user to:
 - **Allow access until a date**: the user keeps access although a payment is overdue, until the end of that
   day. What they owe does not change and reminders are still sent. It can be ended at any time.
 - **Waive** what is left on an item, for example for a scholarship.
-- **Cancel** an item that was charged by mistake (only when nothing has been paid on it).
+- **Cancel** an item that was charged by mistake. What was already paid on it is kept as credit.
+- **Refund credit**: record money paid back to the user from their credit (nothing goes through a
+  payment gateway).
+
+Credit is used automatically for the user's next charge in the same currency. Every payment has a
+**Receipt** link in the history, with a print button.
 
 Every change asks for a note or reason and is kept in the history.
+
+### For parents
+
+To let parents pay for their children, create a role (for example "Parent") that can be assigned in the
+user context, allow `local/debt:payforchild` in it, and assign each parent that role in their child's
+user context (*the child's profile → Preferences → Assign roles relative to this user*). A parent then sees
+their children's balances on the *Outstanding balance* page and on each child's profile, and can pay
+online for them. The receipt shows who paid.
 
 ### For students
 
 The *Outstanding balance* page lists what a student owes, with due dates, and says whether their courses
 are blocked or when they will be. A student who opens a course with a payment overdue is taken there.
 They choose how much to pay, press **Pay now** and complete the payment with one of the gateways. Access
-comes back right after the payment is confirmed.
+comes back right after the payment is confirmed. The same page lists their last payments, with a
+receipt for each.
 
 ## Capabilities
 
@@ -168,6 +190,7 @@ comes back right after the payment is confirmed.
 |---|---|---|
 | `local/debt:view` | View fees, balances and their history | Manager |
 | `local/debt:manage` | Define fees, charge users, record payments and change what users owe | Manager |
+| `local/debt:payforchild` | See and pay what another user owes. Given to parents in the user context of their child. | None |
 | `local/debt:exempt` | Keep access while having an overdue payment. Checked in each course, so a teacher keeps access to the courses they teach but not to the courses they study in. | Manager, Teacher, Non-editing teacher |
 
 Site administrators are always exempt.
@@ -184,8 +207,9 @@ Site administrators are always exempt.
 ## Privacy
 
 The plugin stores, for each user, the items they owe (what for, amount, discount, amount paid, due date and
-status), the history of changes to them (amount, note and the user who made the change), the amounts they
-chose to pay online, and any permission to keep access until a date (with its reason and who gave it). For fees it stores the user who last changed them. Online payments
+status), the history of changes to them (amount, note and the user who made the change) with how each
+payment was applied, their credit, the amounts they or someone paying for them (such as a parent) chose to
+pay online, and any permission to keep access until a date (with its reason and who gave it). For fees it stores the user who last changed them. Online payments
 themselves are stored by Moodle's payment subsystem.
 
 It implements the Moodle Privacy API, so this data can be exported and deleted through the

@@ -39,6 +39,9 @@ class close_item_form extends \moodleform {
         $mform->setType('action', PARAM_ALPHA);
 
         $mform->addElement('static', 'explain', '', get_string('confirm' . $action, 'local_debt', $this->_customdata['a']));
+        if ($action === 'cancel' && (float) $this->_customdata['item']->paid > 0) {
+            $mform->addElement('static', 'paidcredit', '', get_string('cancelkeepscredit', 'local_debt', $this->_customdata['a']));
+        }
 
         $mform->addElement('textarea', 'note', get_string('reason', 'local_debt'), ['rows' => 2, 'cols' => 50]);
         $mform->setType('note', PARAM_TEXT);

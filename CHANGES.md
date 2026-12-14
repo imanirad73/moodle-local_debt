@@ -2,6 +2,25 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [2.2.0] - 2026-12-14
+
+### Added
+- Course fees can block only their own course instead of the whole site.
+- Parents can see and pay what their children owe, with the new capability `local/debt:payforchild`
+  given in the user context of the child.
+- Credit: money paid beyond what a user owes, or paid on a cancelled item, is kept as credit and used for
+  their next charges. Managers can record refunds of credit.
+- Printable receipts for every payment, showing which items it paid; students see their last payments on
+  the payment page.
+
+### Changed
+- Items on which something was paid can now be cancelled; what was paid becomes credit.
+- A recorded payment may be larger than what the user owes; the rest becomes credit.
+
+### Fixed
+- The list of balances no longer shows letter bars for filtering by name.
+- Changes made in the same second are listed in the order they were made.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added

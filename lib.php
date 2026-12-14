@@ -66,6 +66,7 @@ function local_debt_override_webservice_execution($externalfunctioninfo, $params
  * @param stdClass|null $course
  */
 function local_debt_myprofile_navigation(\core_user\output\myprofile\tree $tree, $user, $iscurrentuser, $course): void {
+    global $USER;
     if (isguestuser($user) || !isloggedin()) {
         return;
     }
@@ -74,6 +75,12 @@ function local_debt_myprofile_navigation(\core_user\output\myprofile\tree $tree,
         $url = new moodle_url('/local/debt/user.php', ['id' => $user->id]);
     } else if ($iscurrentuser && \local_debt\manager::has_debt($user->id)) {
         $url = \local_debt\local\access::get_pay_url();
+    } else if (
+        !$iscurrentuser && \local_debt\manager::has_debt($user->id)
+            && \local_debt\local\payment_request::can_pay_for((int) $USER->id, (int) $user->id)
+    ) {
+        // A parent viewing the profile of their child.
+        $url = new moodle_url('/local/debt/pay.php', ['userid' => $user->id]);
     } else {
         return;
     }

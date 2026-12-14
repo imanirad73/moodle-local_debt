@@ -50,6 +50,15 @@ class manager {
     /** @var string Ledger entry: the amount of an item was changed. */
     public const TXN_EDIT = 'edit';
 
+    /** @var string Ledger entry: money kept as credit, paid beyond what was owed or paid on a cancelled item. */
+    public const TXN_CREDIT = 'credit';
+
+    /** @var string Ledger entry: credit used to pay an item. */
+    public const TXN_FROMCREDIT = 'fromcredit';
+
+    /** @var string Ledger entry: credit paid back to the user. */
+    public const TXN_REFUND = 'refund';
+
     /** @var string Ledger entry: a discount on an item. */
     public const TXN_DISCOUNT = 'discount';
 
@@ -80,7 +89,7 @@ class manager {
         $types = [];
         $all = [
             self::TXN_CHARGE, self::TXN_EDIT, self::TXN_DISCOUNT, self::TXN_PAYMENT, self::TXN_MANUALPAYMENT,
-            self::TXN_WAIVE, self::TXN_CANCEL, self::TXN_SET,
+            self::TXN_WAIVE, self::TXN_CANCEL, self::TXN_CREDIT, self::TXN_FROMCREDIT, self::TXN_REFUND, self::TXN_SET,
         ];
         foreach ($all as $type) {
             $types[$type] = get_string('txn_' . $type, 'local_debt');
@@ -286,26 +295,55 @@ class manager {
     }
 
     /**
+     * Returns the due dates of the first open items of a user. Cached, safe to call on every page.
+     *
+     * Items of course fees that block only their course are counted for that course, all others for the site.
+     *
+     * @param int $userid
+     * @return array 'first' (any item), 'site' (items that block the site) and 'courses' (course id => due date);
+     *     0 when there is no such item.
+     */
+    public static function get_due_dates(int $userid): array {
+        global $DB;
+        $empty = ['first' => 0, 'site' => 0, 'courses' => []];
+        if ($userid <= 0) {
+            return $empty;
+        }
+        $cache = \cache::make('local_debt', 'debtors');
+        $value = $cache->get($userid);
+        if (!is_array($value)) {
+            $value = $empty;
+            $sql = "SELECT i.feeid, f.blockscope, f.targettype, f.targetid, MIN(i.duedate) AS duedate
+                      FROM {local_debt_item} i
+                 LEFT JOIN {local_debt_fee} f ON f.id = i.feeid
+                     WHERE i.userid = :userid AND i.status = :open
+                  GROUP BY i.feeid, f.blockscope, f.targettype, f.targetid";
+            $rows = $DB->get_recordset_sql($sql, ['userid' => $userid, 'open' => self::STATUS_OPEN]);
+            $earliest = fn(int $current, int $date) => $current ? min($current, $date) : $date;
+            foreach ($rows as $row) {
+                $date = (int) $row->duedate;
+                $value['first'] = $earliest($value['first'], $date);
+                if ($row->blockscope === fee::BLOCK_COURSE && $row->targettype === fee::TARGET_COURSE) {
+                    $courseid = (int) $row->targetid;
+                    $value['courses'][$courseid] = $earliest($value['courses'][$courseid] ?? 0, $date);
+                } else {
+                    $value['site'] = $earliest($value['site'], $date);
+                }
+            }
+            $rows->close();
+            $cache->set($userid, $value);
+        }
+        return $value;
+    }
+
+    /**
      * Returns the due date of the first open item of a user. Cached, safe to call on every page.
      *
      * @param int $userid
      * @return int 0 when nothing is owed.
      */
     public static function get_first_due_date(int $userid): int {
-        global $DB;
-        if ($userid <= 0) {
-            return 0;
-        }
-        $cache = \cache::make('local_debt', 'debtors');
-        $value = $cache->get($userid);
-        if ($value === false) {
-            $value = (int) $DB->get_field_sql(
-                'SELECT MIN(duedate) FROM {local_debt_item} WHERE userid = ? AND status = ?',
-                [$userid, self::STATUS_OPEN]
-            );
-            $cache->set($userid, $value);
-        }
-        return (int) $value;
+        return self::get_due_dates($userid)['first'];
     }
 
     /**
@@ -325,8 +363,20 @@ class manager {
      * @return bool
      */
     public static function has_overdue_debt(int $userid): bool {
-        $first = self::get_first_due_date($userid);
+        $first = self::get_due_dates($userid)['site'];
         return $first > 0 && self::get_block_time($first) <= time();
+    }
+
+    /**
+     * Returns the courses blocked for the user by overdue items of fees that block only their course.
+     *
+     * @param int $userid
+     * @return int[] Course ids.
+     */
+    public static function get_blocked_courses(int $userid): array {
+        $now = time();
+        $courses = array_filter(self::get_due_dates($userid)['courses'], fn($date) => self::get_block_time($date) <= $now);
+        return array_keys($courses);
     }
 
     /**
@@ -386,8 +436,12 @@ class manager {
                 $transaction = $DB->start_delegated_transaction();
                 $item->id = $DB->insert_record('local_debt_item', $item);
                 $txn = self::log($userid, $currency, self::TXN_CHARGE, $item->amount, $note, $item->id, null);
+                $fromcredit = self::use_credit($item);
                 $transaction->allow_commit();
                 self::after_change($txn, $notify ? $item->title : null);
+                if ($fromcredit) {
+                    self::after_change($fromcredit, null);
+                }
                 return $item;
             }
         );
@@ -457,17 +511,13 @@ class manager {
     }
 
     /**
-     * Cancels an open item on which nothing was paid yet.
+     * Cancels an open item. What was already paid on it is kept as credit.
      *
      * @param int $itemid
      * @param string $note
      * @return bool False when the item was not open.
      */
     public static function cancel_item(int $itemid, string $note = ''): bool {
-        $item = self::get_item($itemid);
-        if ((float) $item->paid > self::EPSILON) {
-            throw new \moodle_exception('cannotcancelpaid', 'local_debt');
-        }
         return self::close_item($itemid, self::STATUS_CANCELLED, self::TXN_CANCEL, $note);
     }
 
@@ -613,6 +663,7 @@ class manager {
                 }
                 $left = round($amount, 5);
                 $now = time();
+                $allocations = [];
                 foreach (self::get_items($userid, $currency) as $item) {
                     if ($left <= self::EPSILON) {
                         break;
@@ -624,14 +675,160 @@ class manager {
                     }
                     $item->timemodified = $now;
                     $DB->update_record('local_debt_item', $item);
+                    $allocations[(int) $item->id] = $part;
                     $left = round($left - $part, 5);
                 }
                 $txn = self::log($userid, $currency, $type, round($amount, 5), $note, null, $paymentid);
+                self::allocate((int) $txn->id, $allocations);
+                $txns = [$txn];
+                if ($left > self::EPSILON) {
+                    // Paid more than was owed: keep the rest for the next charges.
+                    self::change_credit($userid, $currency, $left);
+                    $txns[] = self::log($userid, $currency, self::TXN_CREDIT, $left, '', null, $paymentid);
+                }
                 $transaction->allow_commit();
-                self::after_change($txn, null);
+                foreach ($txns as $logged) {
+                    self::after_change($logged, null);
+                }
                 return $txn;
             }
         );
+    }
+
+    /**
+     * Returns the credit of a user in a currency.
+     *
+     * @param int $userid
+     * @param string $currency
+     * @return float
+     */
+    public static function get_credit(int $userid, string $currency): float {
+        global $DB;
+        $amount = $DB->get_field('local_debt_credit', 'amount', ['userid' => $userid, 'currency' => $currency]);
+        return max(0.0, round((float) $amount, 5));
+    }
+
+    /**
+     * Returns the credit of a user in every currency they have some.
+     *
+     * @param int $userid
+     * @return array currency => amount
+     */
+    public static function get_credits(int $userid): array {
+        global $DB;
+        $credits = [];
+        foreach ($DB->get_records('local_debt_credit', ['userid' => $userid], 'currency') as $record) {
+            if ((float) $record->amount > self::EPSILON) {
+                $credits[$record->currency] = round((float) $record->amount, 5);
+            }
+        }
+        return $credits;
+    }
+
+    /**
+     * Records that credit was paid back to a user, for example in cash or by bank transfer.
+     *
+     * @param int $userid
+     * @param string $currency
+     * @param float $amount Not more than the credit.
+     * @param string $note
+     * @return stdClass The ledger entry.
+     */
+    public static function refund(int $userid, string $currency, float $amount, string $note = ''): stdClass {
+        global $DB;
+        self::validate($amount, $currency);
+        return self::locked(self::user_lock($userid), function () use ($DB, $userid, $currency, $amount, $note): stdClass {
+            if ($amount > self::get_credit($userid, $currency) + self::EPSILON) {
+                throw new \moodle_exception('refundovercredit', 'local_debt');
+            }
+            $transaction = $DB->start_delegated_transaction();
+            self::change_credit($userid, $currency, -$amount);
+            $txn = self::log($userid, $currency, self::TXN_REFUND, $amount, $note, null, null);
+            $transaction->allow_commit();
+            self::after_change($txn, null);
+            return $txn;
+        });
+    }
+
+    /**
+     * Returns how a payment was applied to items.
+     *
+     * @param int $txnid Ledger entry of the payment.
+     * @return stdClass[] Items with the part of the payment in ->allocated, in the order they were paid.
+     */
+    public static function get_allocations(int $txnid): array {
+        global $DB;
+        $sql = "SELECT i.*, a.amount AS allocated
+                  FROM {local_debt_alloc} a
+                  JOIN {local_debt_item} i ON i.id = a.itemid
+                 WHERE a.txnid = ?
+              ORDER BY a.id";
+        return array_values($DB->get_records_sql($sql, [$txnid]));
+    }
+
+    /**
+     * Changes the credit of a user. Call within the transaction of the change.
+     *
+     * @param int $userid
+     * @param string $currency
+     * @param float $delta Positive to add, negative to use.
+     */
+    private static function change_credit(int $userid, string $currency, float $delta): void {
+        global $DB;
+        $record = $DB->get_record('local_debt_credit', ['userid' => $userid, 'currency' => $currency]);
+        if ($record) {
+            $record->amount = max(0, round((float) $record->amount + $delta, 5));
+            $record->timemodified = time();
+            $DB->update_record('local_debt_credit', $record);
+        } else if ($delta > 0) {
+            $DB->insert_record('local_debt_credit', (object) [
+                'userid' => $userid,
+                'currency' => $currency,
+                'amount' => round($delta, 5),
+                'timemodified' => time(),
+            ]);
+        }
+    }
+
+    /**
+     * Pays a new item from the credit of its user, if they have some. Call within the transaction of the change.
+     *
+     * @param stdClass $item Updated in place.
+     * @return stdClass|null The ledger entry, null when no credit was used.
+     */
+    private static function use_credit(stdClass $item): ?stdClass {
+        global $DB;
+        $credit = self::get_credit((int) $item->userid, $item->currency);
+        $part = min($credit, self::get_remaining($item));
+        if ($part <= self::EPSILON) {
+            return null;
+        }
+        $item->paid = round((float) $item->paid + $part, 5);
+        if (self::get_remaining($item) <= self::EPSILON) {
+            $item->status = self::STATUS_PAID;
+        }
+        $DB->update_record('local_debt_item', $item);
+        self::change_credit((int) $item->userid, $item->currency, -$part);
+        $txn = self::log((int) $item->userid, $item->currency, self::TXN_FROMCREDIT, $part, '', $item->id, null);
+        self::allocate((int) $txn->id, [(int) $item->id => $part]);
+        return $txn;
+    }
+
+    /**
+     * Records how a payment was applied to items.
+     *
+     * @param int $txnid
+     * @param array $allocations item id => amount
+     */
+    private static function allocate(int $txnid, array $allocations): void {
+        global $DB;
+        foreach ($allocations as $itemid => $amount) {
+            $DB->insert_record('local_debt_alloc', (object) [
+                'txnid' => $txnid,
+                'itemid' => $itemid,
+                'amount' => round($amount, 5),
+            ]);
+        }
     }
 
     /**
@@ -696,9 +893,16 @@ class manager {
             $item->usermodified = self::actor();
             $transaction = $DB->start_delegated_transaction();
             $DB->update_record('local_debt_item', $item);
-            $txn = self::log((int) $item->userid, $item->currency, $type, $remaining, $note, $item->id, null);
+            $txns = [self::log((int) $item->userid, $item->currency, $type, $remaining, $note, $item->id, null)];
+            if ($status === self::STATUS_CANCELLED && (float) $item->paid > self::EPSILON) {
+                self::change_credit((int) $item->userid, $item->currency, (float) $item->paid);
+                $paid = (float) $item->paid;
+                $txns[] = self::log((int) $item->userid, $item->currency, self::TXN_CREDIT, $paid, $note, $item->id, null);
+            }
             $transaction->allow_commit();
-            self::after_change($txn, null);
+            foreach ($txns as $txn) {
+                self::after_change($txn, null);
+            }
             return true;
         });
     }
