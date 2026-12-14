@@ -33,6 +33,13 @@ $ADMIN->add('local_debt', new admin_externalpage(
     'local/debt:view'
 ));
 
+$ADMIN->add('local_debt', new admin_externalpage(
+    'local_debt_fees',
+    new lang_string('fees', 'local_debt'),
+    new moodle_url('/local/debt/fees.php'),
+    'local/debt:view'
+));
+
 $settings = new admin_settingpage('local_debt_settings', new lang_string('settings', 'local_debt'));
 
 if ($ADMIN->fulltree) {
@@ -49,6 +56,18 @@ if ($ADMIN->fulltree) {
         1
     ));
 
+    $days = [];
+    foreach ([0, 1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60] as $i) {
+        $days[$i] = $i ? new lang_string('numdays', '', $i) : new lang_string('gracenone', 'local_debt');
+    }
+    $settings->add(new admin_setting_configselect(
+        'local_debt/gracedays',
+        new lang_string('gracedays', 'local_debt'),
+        new lang_string('gracedays_desc', 'local_debt'),
+        0,
+        $days
+    ));
+
     $settings->add(new admin_setting_configtextarea(
         'local_debt/allowedpaths',
         new lang_string('allowedpaths', 'local_debt'),
@@ -59,10 +78,35 @@ if ($ADMIN->fulltree) {
         8
     ));
 
+    $settings->add(new admin_setting_heading(
+        'local_debt/reminderheading',
+        new lang_string('reminderheading', 'local_debt'),
+        ''
+    ));
+
     $settings->add(new admin_setting_configcheckbox(
         'local_debt/notifyusers',
         new lang_string('notifyusers', 'local_debt'),
         new lang_string('notifyusers_desc', 'local_debt'),
+        1
+    ));
+
+    $days = [0 => new lang_string('remindnever', 'local_debt')];
+    foreach ([1, 2, 3, 5, 7, 10, 14] as $i) {
+        $days[$i] = new lang_string('numdays', '', $i);
+    }
+    $settings->add(new admin_setting_configselect(
+        'local_debt/reminddays',
+        new lang_string('reminddays', 'local_debt'),
+        new lang_string('reminddays_desc', 'local_debt'),
+        3,
+        $days
+    ));
+
+    $settings->add(new admin_setting_configcheckbox(
+        'local_debt/notifyoverdue',
+        new lang_string('notifyoverdue', 'local_debt'),
+        new lang_string('notifyoverdue_desc', 'local_debt'),
         1
     ));
 

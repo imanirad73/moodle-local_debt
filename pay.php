@@ -57,20 +57,14 @@ $payment = null;
 $unavailable = false;
 
 if ($currency !== '') {
-    $balance = (float) $balances[$currency]->amount;
+    $options = payment_request::get_options($USER->id, $currency);
     $amount = null;
     if ($accountid && payment_request::is_currency_payable($currency)) {
-        $minimum = payment_request::get_minimum_amount($balance, $currency);
-        if ($minimum < $balance) {
-            $form = new \local_debt\form\pay_form(
-                $url,
-                ['currency' => $currency, 'balance' => $balance, 'minimum' => $minimum]
-            );
-            if ($data = $form->get_data()) {
-                $amount = (float) $data->amount;
-            }
+        if (count($options) > 1) {
+            $form = new \local_debt\form\pay_form($url, ['currency' => $currency, 'options' => $options]);
+            $amount = $form->get_amount();
         } else {
-            $amount = $balance;
+            $amount = (float) $options[payment_request::OPTION_ALL]['amount'];
         }
     } else {
         $unavailable = true;
@@ -103,23 +97,47 @@ if (!$balances) {
     echo $OUTPUT->notification(get_string('nobalance', 'local_debt'), \core\output\notification::NOTIFY_INFO, false);
     echo $OUTPUT->continue_button(new moodle_url('/my/'));
 } else {
+    if (\local_debt\local\access::is_enabled()) {
+        if (manager::has_overdue_debt($USER->id)) {
+            $status = get_string('statusblocked', 'local_debt');
+            $type = \core\output\notification::NOTIFY_ERROR;
+        } else {
+            $blocktime = manager::get_block_time(manager::get_first_due_date($USER->id));
+            $status = get_string('statusnotblocked', 'local_debt', userdate($blocktime, get_string('strftimedate', 'langconfig')));
+            $type = \core\output\notification::NOTIFY_INFO;
+        }
+        echo $OUTPUT->notification($status, $type, false);
+    }
+
     $items = [];
-    foreach ($balances as $code => $record) {
-        $items[] = [
-            'amount' => manager::format_amount((float) $record->amount, $code),
+    $now = time();
+    if ($currency !== '') {
+        foreach (manager::get_items($USER->id, $currency) as $item) {
+            $duedate = (int) $item->duedate;
+            $items[] = [
+                'title' => format_string($item->title),
+                'duedate' => userdate($duedate, get_string('strftimedate', 'langconfig')),
+                'amount' => manager::format_amount((float) $item->amount, $item->currency),
+                'remaining' => manager::format_amount(manager::get_remaining($item), $item->currency),
+                'overdue' => manager::is_overdue($duedate, $now),
+                'duetoday' => $duedate <= $now && !manager::is_overdue($duedate, $now),
+            ];
+        }
+    }
+    $list = [];
+    foreach ($balances as $code => $balance) {
+        $list[] = [
+            'amount' => manager::format_amount($balance->amount, $code),
             'currency' => $code,
             'selected' => $code === $currency,
             'payurl' => (new moodle_url('/local/debt/pay.php', ['currency' => $code]))->out(false),
-            'lastchange' => get_string(
-                'lastchangeon',
-                'local_debt',
-                userdate($record->timemodified, get_string('strftimedate', 'langconfig'))
-            ),
         ];
     }
-    echo $OUTPUT->render_from_template('local_debt/balances', [
-        'balances' => $items,
-        'choose' => count($items) > 1,
+    echo $OUTPUT->render_from_template('local_debt/statement', [
+        'balances' => $list,
+        'choose' => count($list) > 1,
+        'items' => $items,
+        'hasitems' => !empty($items),
     ]);
 
     if ($unavailable) {

@@ -23,7 +23,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/tablelib.php');
 
 /**
- * Lists the balances of all users.
+ * Lists users who owe something, one row per user and currency.
  *
  * @package    local_debt
  * @copyright  2026 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
@@ -37,10 +37,11 @@ class debtors extends \table_sql {
      * Constructor.
      *
      * @param string $uniqueid
-     * @param bool $includesettled Also list balances that are zero.
+     * @param bool $overdueonly Only users with an overdue amount.
      * @param string $currency Only this currency, or all when empty.
+     * @param int $feeid Only what is owed for this fee, or everything when 0.
      */
-    public function __construct(string $uniqueid, bool $includesettled, string $currency = '') {
+    public function __construct(string $uniqueid, bool $overdueonly, string $currency = '', int $feeid = 0) {
         parent::__construct($uniqueid);
         $context = \context_system::instance();
         $this->identityfields = \core_user\fields::get_identity_fields($context, false);
@@ -51,38 +52,51 @@ class debtors extends \table_sql {
             $columns[] = $field;
             $headers[] = \core_user\fields::get_display_name($field);
         }
-        $columns = array_merge($columns, ['currency', 'amount', 'timemodified', 'actions']);
+        $columns = array_merge($columns, ['currency', 'outstanding', 'overdue', 'nextdue', 'actions']);
         $headers = array_merge($headers, [
             get_string('currency', 'local_debt'),
             get_string('outstandingbalance', 'local_debt'),
-            get_string('lastchange', 'local_debt'),
+            get_string('overdueamount', 'local_debt'),
+            get_string('firstduedate', 'local_debt'),
             get_string('actions'),
         ]);
         $this->define_columns($columns);
         $this->define_headers($headers);
         $this->no_sorting('actions');
-        $this->sortable(true, 'amount', SORT_DESC);
+        $this->sortable(true, 'overdue', SORT_DESC);
         $this->collapsible(false);
+        $this->initialbars(false);
 
         $namefields = \core_user\fields::for_name()->get_sql('u', false, '', '', false)->selects;
         foreach ($this->identityfields as $field) {
             $namefields .= ', u.' . $field;
         }
-        $where = 'u.deleted = 0';
-        $params = [];
-        if (!$includesettled) {
-            $where .= ' AND d.amount > 0';
-        }
+        $params = [
+            'open' => \local_debt\manager::STATUS_OPEN,
+            'overduebefore' => time() - DAYSECS,
+        ];
+        $itemwhere = 'i.status = :open';
         if ($currency !== '') {
-            $where .= ' AND d.currency = :currency';
+            $itemwhere .= ' AND i.currency = :currency';
             $params['currency'] = $currency;
         }
-        $this->set_sql(
-            "d.id, d.userid, d.currency, d.amount, d.timemodified, {$namefields}",
-            '{local_debt} d JOIN {user} u ON u.id = d.userid',
-            $where,
-            $params
-        );
+        if ($feeid) {
+            $itemwhere .= ' AND i.feeid = :feeid';
+            $params['feeid'] = $feeid;
+        }
+        $from = "(SELECT MIN(i.id) AS id, i.userid, i.currency,
+                         SUM(i.amount - i.paid) AS outstanding,
+                         SUM(CASE WHEN i.duedate <= :overduebefore THEN i.amount - i.paid ELSE 0 END) AS overdue,
+                         MIN(i.duedate) AS nextdue
+                    FROM {local_debt_item} i
+                   WHERE {$itemwhere}
+                GROUP BY i.userid, i.currency) d
+                 JOIN {user} u ON u.id = d.userid";
+        $where = 'u.deleted = 0';
+        if ($overdueonly) {
+            $where .= ' AND d.overdue > 0';
+        }
+        $this->set_sql("d.id, d.userid, d.currency, d.outstanding, d.overdue, d.nextdue, {$namefields}", $from, $where, $params);
     }
 
     /**
@@ -100,26 +114,50 @@ class debtors extends \table_sql {
     }
 
     /**
-     * Formatted amount.
+     * Formats an amount, as a plain number when downloading.
      *
-     * @param \stdClass $row
+     * @param float $amount
+     * @param string $currency
      * @return string
      */
-    public function col_amount($row): string {
+    protected function amount(float $amount, string $currency): string {
         if ($this->is_downloading()) {
-            return (string) \core_payment\helper::get_rounded_cost((float) $row->amount, $row->currency);
+            return (string) \core_payment\helper::get_rounded_cost($amount, $currency);
         }
-        return manager::format_amount((float) $row->amount, $row->currency);
+        return manager::format_amount($amount, $currency);
     }
 
     /**
-     * Time of the last change.
+     * What is left to pay.
      *
      * @param \stdClass $row
      * @return string
      */
-    public function col_timemodified($row): string {
-        return userdate($row->timemodified, get_string('strftimedatetimeshort', 'langconfig'));
+    public function col_outstanding($row): string {
+        return $this->amount((float) $row->outstanding, $row->currency);
+    }
+
+    /**
+     * What is past its due day.
+     *
+     * @param \stdClass $row
+     * @return string
+     */
+    public function col_overdue($row): string {
+        if ((float) $row->overdue <= manager::EPSILON) {
+            return $this->is_downloading() ? '0' : '-';
+        }
+        return $this->amount((float) $row->overdue, $row->currency);
+    }
+
+    /**
+     * Due date of the first open item.
+     *
+     * @param \stdClass $row
+     * @return string
+     */
+    public function col_nextdue($row): string {
+        return userdate($row->nextdue, get_string('strftimedate', 'langconfig'));
     }
 
     /**

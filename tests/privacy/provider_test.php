@@ -58,9 +58,11 @@ final class provider_test extends provider_testcase {
         $this->user3 = $generator->create_user();
 
         $this->setUser($this->manageruser);
-        manager::charge($this->user1->id, 100, 'USD', manager::MODE_ADD, 'Tuition');
-        manager::record_payment($this->user1->id, 40, 'USD');
-        manager::charge($this->user2->id, 50, 'EUR');
+        $debts = $this->getDataGenerator()->get_plugin_generator('local_debt');
+        $debts->charge($this->user1->id, 100, 'USD', null, 'Tuition');
+        manager::record_payment($this->user1->id, 40, 'USD', null, 'Cash');
+        $debts->charge($this->user2->id, 50, 'EUR');
+        $debts->create_fee(['name' => 'Books']);
         payment_request::get_or_create($this->user1->id, 'USD', 60);
         $this->setUser();
     }
@@ -93,10 +95,12 @@ final class provider_test extends provider_testcase {
         $writer = writer::with_context($context);
         $this->assertTrue($writer->has_any_data());
         $data = $writer->get_data([get_string('pluginname', 'local_debt')]);
-        $this->assertCount(1, $data->balances);
-        $this->assertSame('USD', $data->balances[0]['currency']);
+        $this->assertCount(1, $data->items);
+        $this->assertSame('USD', $data->items[0]['currency']);
+        $this->assertSame('Tuition', $data->items[0]['title']);
+        $this->assertEquals(40, $data->items[0]['paid']);
         $this->assertCount(2, $data->history);
-        $this->assertSame('Tuition', $data->history[0]['note']);
+        $this->assertSame('Cash', $data->history[1]['note']);
         $this->assertCount(1, $data->paymentrequests);
     }
 
@@ -105,11 +109,11 @@ final class provider_test extends provider_testcase {
         $context = \context_system::instance();
         provider::delete_data_for_user(new approved_contextlist($this->user1, 'local_debt', [$context->id]));
 
-        $this->assertFalse($DB->record_exists('local_debt', ['userid' => $this->user1->id]));
+        $this->assertFalse($DB->record_exists('local_debt_item', ['userid' => $this->user1->id]));
         $this->assertFalse($DB->record_exists('local_debt_txn', ['userid' => $this->user1->id]));
         $this->assertFalse($DB->record_exists('local_debt_payreq', ['userid' => $this->user1->id]));
         $this->assertFalse(manager::has_debt($this->user1->id));
-        $this->assertTrue($DB->record_exists('local_debt', ['userid' => $this->user2->id]));
+        $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user2->id]));
     }
 
     public function test_delete_data_for_manager_keeps_other_users_records(): void {
@@ -117,9 +121,11 @@ final class provider_test extends provider_testcase {
         $context = \context_system::instance();
         provider::delete_data_for_user(new approved_contextlist($this->manageruser, 'local_debt', [$context->id]));
 
-        $this->assertTrue($DB->record_exists('local_debt', ['userid' => $this->user2->id]));
+        $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user2->id]));
         $this->assertFalse($DB->record_exists('local_debt_txn', ['usermodified' => $this->manageruser->id]));
-        $this->assertFalse($DB->record_exists('local_debt', ['usermodified' => $this->manageruser->id]));
+        $this->assertFalse($DB->record_exists('local_debt_item', ['usermodified' => $this->manageruser->id]));
+        $this->assertFalse($DB->record_exists('local_debt_fee', ['usermodified' => $this->manageruser->id]));
+        $this->assertTrue($DB->record_exists('local_debt_fee', ['name' => 'Books']));
     }
 
     public function test_delete_data_for_users(): void {
@@ -127,14 +133,14 @@ final class provider_test extends provider_testcase {
         $context = \context_system::instance();
         provider::delete_data_for_users(new approved_userlist($context, 'local_debt', [$this->user2->id]));
 
-        $this->assertFalse($DB->record_exists('local_debt', ['userid' => $this->user2->id]));
-        $this->assertTrue($DB->record_exists('local_debt', ['userid' => $this->user1->id]));
+        $this->assertFalse($DB->record_exists('local_debt_item', ['userid' => $this->user2->id]));
+        $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user1->id]));
     }
 
     public function test_delete_data_for_all_users_in_context(): void {
         global $DB;
         provider::delete_data_for_all_users_in_context(\context_system::instance());
-        $this->assertEquals(0, $DB->count_records('local_debt'));
+        $this->assertEquals(0, $DB->count_records('local_debt_item'));
         $this->assertEquals(0, $DB->count_records('local_debt_txn'));
         $this->assertEquals(0, $DB->count_records('local_debt_payreq'));
     }
@@ -173,6 +179,6 @@ final class provider_test extends provider_testcase {
         $context = \context_system::instance();
         provider::delete_data_for_user(new approved_contextlist($this->user1, 'core_payment', [$context->id]));
         $this->assertFalse($DB->record_exists('payments', ['id' => $paymentid]));
-        $this->assertTrue($DB->record_exists('local_debt', ['userid' => $this->user1->id]));
+        $this->assertTrue($DB->record_exists('local_debt_item', ['userid' => $this->user1->id]));
     }
 }

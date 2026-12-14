@@ -1,0 +1,88 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+}}
+{{!
+    @template local_debt/statement
+
+    What the current user owes: the balance per currency and the items of the selected currency.
+
+    Context variables required for this template:
+    * balances - list of balances: amount (formatted), currency, selected, payurl
+    * choose - whether there is more than one balance, so the user picks which one to pay
+    * hasitems - whether there are items to list
+    * items - open items of the selected currency: title, duedate, amount, remaining (formatted),
+      overdue, duetoday (booleans)
+
+    Example context (json):
+    {
+        "choose": true,
+        "hasitems": true,
+        "balances": [
+            {"amount": "$120.00", "currency": "USD", "selected": true, "payurl": "#"},
+            {"amount": "IRR 5,000,000", "currency": "IRR", "selected": false, "payurl": "#"}
+        ],
+        "items": [
+            {"title": "Tuition (instalment 1 of 3)", "duedate": "1 October 2026", "amount": "$40.00",
+             "remaining": "$20.00", "overdue": true, "duetoday": false},
+            {"title": "Tuition (instalment 2 of 3)", "duedate": "1 January 2027", "amount": "$40.00",
+             "remaining": "$40.00", "overdue": false, "duetoday": false}
+        ]
+    }
+}}
+<div class="local_debt-statement mb-3">
+    <p>{{#str}} balanceintro, local_debt {{/str}}</p>
+    <ul class="list-group mb-3">
+        {{#balances}}
+        <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center{{#selected}} active{{/selected}}"{{#selected}} aria-current="true"{{/selected}}>
+            <strong>{{amount}}</strong>
+            {{#choose}}
+            {{^selected}}
+            <a class="btn btn-secondary btn-sm" href="{{payurl}}">{{#str}} paythis, local_debt, {{currency}} {{/str}}</a>
+            {{/selected}}
+            {{/choose}}
+        </li>
+        {{/balances}}
+    </ul>
+    {{#hasitems}}
+    <div class="table-responsive">
+        <table class="table table-sm generaltable">
+            <caption class="accesshide">{{#str}} instalments, local_debt {{/str}}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">{{#str}} item, local_debt {{/str}}</th>
+                    <th scope="col">{{#str}} duedate, local_debt {{/str}}</th>
+                    <th scope="col">{{#str}} amount, local_debt {{/str}}</th>
+                    <th scope="col">{{#str}} remaining, local_debt {{/str}}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{#items}}
+                <tr>
+                    <td>{{title}}</td>
+                    <td>
+                        {{duedate}}
+                        {{#overdue}}<span class="badge bg-danger text-white">{{#str}} overdue, local_debt {{/str}}</span>{{/overdue}}
+                        {{#duetoday}}<span class="badge bg-warning text-dark">{{#str}} duetoday, local_debt {{/str}}</span>{{/duetoday}}
+                    </td>
+                    <td>{{amount}}</td>
+                    <td>{{remaining}}</td>
+                </tr>
+                {{/items}}
+            </tbody>
+        </table>
+    </div>
+    {{/hasitems}}
+</div>

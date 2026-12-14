@@ -143,5 +143,102 @@ function xmldb_local_debt_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026121300, 'local', 'debt');
     }
 
+    if ($oldversion < 2026121400) {
+        // Fees, their instalments and the items users owe replace the single balance per currency.
+        $table = new xmldb_table('local_debt_fee');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('name', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('duetype', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'fixed');
+        $table->add_field('targettype', XMLDB_TYPE_CHAR, '10', null, XMLDB_NOTNULL, null, 'none');
+        $table->add_field('targetid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('roleid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('active', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '1');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('usermodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('usermodified', XMLDB_KEY_FOREIGN, ['usermodified'], 'user', ['id']);
+        $table->add_index('targettype-targetid', XMLDB_INDEX_NOTUNIQUE, ['targettype', 'targetid']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_debt_instalment');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('feeid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('sortorder', XMLDB_TYPE_INTEGER, '4', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('duedate', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('duedays', XMLDB_TYPE_INTEGER, '5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('feeid', XMLDB_KEY_FOREIGN, ['feeid'], 'local_debt_fee', ['id']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_debt_item');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('feeid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('instalmentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('title', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('paid', XMLDB_TYPE_NUMBER, '20, 5', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('duedate', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('status', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('reminded', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('usermodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_key('feeid', XMLDB_KEY_FOREIGN, ['feeid'], 'local_debt_fee', ['id']);
+        $table->add_key('instalmentid', XMLDB_KEY_FOREIGN, ['instalmentid'], 'local_debt_instalment', ['id']);
+        $table->add_key('usermodified', XMLDB_KEY_FOREIGN, ['usermodified'], 'user', ['id']);
+        $table->add_index('userid-status', XMLDB_INDEX_NOTUNIQUE, ['userid', 'status']);
+        $table->add_index('status-duedate', XMLDB_INDEX_NOTUNIQUE, ['status', 'duedate']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        $table = new xmldb_table('local_debt_txn');
+        $field = new xmldb_field('itemid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'balance');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+            $dbman->add_key($table, new xmldb_key('itemid', XMLDB_KEY_FOREIGN, ['itemid'], 'local_debt_item', ['id']));
+        }
+
+        // Every outstanding balance becomes one item that is already due, so that nobody gains or loses access.
+        $table = new xmldb_table('local_debt');
+        if ($dbman->table_exists($table)) {
+            $title = get_string('openingbalance', 'local_debt');
+            $now = time();
+            $rs = $DB->get_recordset_select('local_debt', 'amount > 0');
+            foreach ($rs as $debt) {
+                $DB->insert_record('local_debt_item', (object) [
+                    'userid' => $debt->userid,
+                    'feeid' => null,
+                    'instalmentid' => null,
+                    'title' => $title,
+                    'currency' => $debt->currency,
+                    'amount' => $debt->amount,
+                    'paid' => 0,
+                    'duedate' => $now - DAYSECS,
+                    'status' => 0,
+                    'reminded' => 2,
+                    'timecreated' => $now,
+                    'timemodified' => $now,
+                    'usermodified' => 0,
+                ]);
+            }
+            $rs->close();
+            $dbman->drop_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026121400, 'local', 'debt');
+    }
+
     return true;
 }

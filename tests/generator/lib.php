@@ -24,25 +24,67 @@
  */
 class local_debt_generator extends component_generator_base {
     /**
-     * Charges a user.
+     * Charges a user an item. Unless a due date is given, the item is already overdue, so access is blocked.
      *
-     * @param array|stdClass $record userid, amount, and optionally currency and note.
-     * @return stdClass The balance record.
+     * @param int $userid
+     * @param float $amount
+     * @param string $currency
+     * @param int|null $duedate
+     * @param string $title
+     * @return stdClass The item.
+     */
+    public function charge(
+        int $userid,
+        float $amount,
+        string $currency = 'USD',
+        ?int $duedate = null,
+        string $title = 'Tuition'
+    ): stdClass {
+        return \local_debt\manager::create_item($userid, $title, $amount, $currency, $duedate ?? time() - 2 * DAYSECS);
+    }
+
+    /**
+     * Charges a user, for Behat.
+     *
+     * @param array|stdClass $record userid, amount, and optionally currency, title, note and duedate.
+     * @return stdClass The item.
      */
     public function create_debt($record): stdClass {
-        global $DB;
         $record = (array) $record;
         if (empty($record['userid']) || !isset($record['amount'])) {
             throw new coding_exception('userid and amount are required');
         }
-        $currency = $record['currency'] ?? 'USD';
-        \local_debt\manager::charge(
+        return \local_debt\manager::create_item(
             (int) $record['userid'],
+            $record['title'] ?? 'Tuition',
             (float) $record['amount'],
-            $currency,
-            \local_debt\manager::MODE_ADD,
+            $record['currency'] ?? 'USD',
+            isset($record['duedate']) ? (int) $record['duedate'] : time() - 2 * DAYSECS,
             $record['note'] ?? ''
         );
-        return $DB->get_record('local_debt', ['userid' => $record['userid'], 'currency' => $currency], '*', MUST_EXIST);
+    }
+
+    /**
+     * Creates a fee.
+     *
+     * @param array|stdClass $record name, currency, duetype, targettype, targetid, roleid, active, and instalments:
+     *     a list of [amount, duedate or duedays]. Defaults to one instalment of 100 due in 30 days.
+     * @return stdClass The fee with its instalments.
+     */
+    public function create_fee($record = []): stdClass {
+        $record = (array) $record;
+        $instalments = $record['instalments'] ?? [['amount' => 100, 'duedate' => time() + 30 * DAYSECS]];
+        unset($record['instalments']);
+        $data = (object) array_merge([
+            'name' => 'Fee ' . random_string(4),
+            'currency' => 'USD',
+            'duetype' => \local_debt\fee::DUE_FIXED,
+            'targettype' => \local_debt\fee::TARGET_NONE,
+            'targetid' => 0,
+            'roleid' => 0,
+            'active' => 1,
+        ], $record);
+        $id = \local_debt\fee::save($data, $instalments);
+        return \local_debt\fee::get($id);
     }
 }

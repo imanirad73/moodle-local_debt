@@ -125,7 +125,7 @@ final class access_test extends \advanced_testcase {
 
         $this->assertFalse(access::must_block_course($student->id, $course->id, null));
 
-        manager::charge($student->id, 100, 'USD');
+        $item = $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
         $this->assertTrue(access::must_block_course($student->id, $course->id, null));
         $this->assertTrue(access::must_block_course($student->id, $course, null));
         $this->assertTrue(access::must_block_course($student->id, $course->id, $cm));
@@ -138,8 +138,41 @@ final class access_test extends \advanced_testcase {
         $this->assertFalse(access::must_block_course($student->id, $course->id, null));
         set_config('enabled', 1, 'local_debt');
 
-        manager::waive($student->id, 'USD');
+        manager::waive_item($item->id);
         $this->assertFalse(access::must_block_course($student->id, $course->id, null));
+    }
+
+    public function test_items_not_yet_due_do_not_block(): void {
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $course->id, 'student');
+        $debts = $generator->get_plugin_generator('local_debt');
+
+        // Due in ten days, due today: not blocked yet.
+        $debts->charge($student->id, 100, 'USD', time() + 10 * DAYSECS);
+        $debts->charge($student->id, 100, 'USD', time() - HOURSECS);
+        $this->assertTrue(manager::has_debt($student->id));
+        $this->assertFalse(manager::has_overdue_debt($student->id));
+        $this->assertFalse(access::must_block_course($student->id, $course->id, null));
+
+        // The due day is over.
+        $debts->charge($student->id, 100, 'USD', time() - DAYSECS - HOURSECS);
+        $this->assertTrue(access::must_block_course($student->id, $course->id, null));
+    }
+
+    public function test_grace_period_delays_blocking(): void {
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $course->id, 'student');
+        $generator->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD', time() - 3 * DAYSECS);
+
+        $this->assertTrue(access::must_block_course($student->id, $course->id, null));
+        set_config('gracedays', 7, 'local_debt');
+        $this->assertFalse(access::must_block_course($student->id, $course->id, null));
+        set_config('gracedays', 1, 'local_debt');
+        $this->assertTrue(access::must_block_course($student->id, $course->id, null));
     }
 
     public function test_after_require_login_throws_when_redirect_is_prevented(): void {
@@ -152,7 +185,7 @@ final class access_test extends \advanced_testcase {
         // No debt: nothing happens.
         access::after_require_login($course->id, null, true);
 
-        manager::charge($student->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
         $this->expectException(\moodle_exception::class);
         $this->expectExceptionMessage(get_string('accessblocked', 'local_debt'));
         access::after_require_login($course->id, null, true);
@@ -164,7 +197,7 @@ final class access_test extends \advanced_testcase {
         $course = $generator->create_course();
         $teacher = $generator->create_user();
         $generator->enrol_user($teacher->id, $course->id, 'editingteacher');
-        manager::charge($teacher->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($teacher->id, 100, 'USD');
 
         $this->setUser($teacher);
         access::after_require_login($course->id, null, true);
@@ -213,7 +246,7 @@ final class access_test extends \advanced_testcase {
         $result = \core_external\external_api::call_external_function('core_course_get_categories', []);
         $this->assertFalse($result['error']);
 
-        manager::charge($student->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
         $result = \core_external\external_api::call_external_function('core_course_get_categories', []);
         $this->assertTrue($result['error']);
         $this->assertSame('accessblocked', $result['exception']->errorcode);
@@ -225,7 +258,7 @@ final class access_test extends \advanced_testcase {
     public function test_before_http_headers_redirects_from_pages_not_allowed(): void {
         $student = $this->getDataGenerator()->create_user();
         $this->setUser($student);
-        manager::charge($student->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
 
         $page = new \moodle_page();
         $page->set_context(\context_system::instance());
@@ -246,7 +279,7 @@ final class access_test extends \advanced_testcase {
         access::before_http_headers($page);
         $this->assertEmpty(\core\notification::fetch());
 
-        manager::charge($student->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($student->id, 100, 'USD');
         access::before_http_headers($page);
         $notifications = \core\notification::fetch();
         $this->assertCount(1, $notifications);

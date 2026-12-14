@@ -16,6 +16,7 @@
 
 namespace local_debt\form;
 
+use local_debt\local\payment_request;
 use local_debt\manager;
 
 defined('MOODLE_INTERNAL') || die();
@@ -34,19 +35,40 @@ class pay_form extends \moodleform {
     public function definition(): void {
         $mform = $this->_form;
         $currency = $this->_customdata['currency'];
-        $balance = $this->_customdata['balance'];
-        $minimum = $this->_customdata['minimum'];
+        $options = $this->_customdata['options'];
 
         $mform->addElement('hidden', 'currency', $currency);
         $mform->setType('currency', PARAM_ALPHA);
 
-        $mform->addElement('float', 'amount', get_string('amounttopay', 'local_debt'));
-        $mform->setDefault('amount', $balance);
-        $mform->addRule('amount', null, 'required', null, 'client');
-        $mform->addElement('static', 'amountrange', '', get_string('amountrange', 'local_debt', (object) [
-            'min' => manager::format_amount($minimum, $currency),
-            'max' => manager::format_amount($balance, $currency),
-        ]));
+        $radios = [];
+        foreach ($options as $key => $option) {
+            if ($key === payment_request::OPTION_OTHER) {
+                $label = get_string('payoption_other', 'local_debt');
+            } else if ($key === payment_request::OPTION_NEXT) {
+                $label = get_string('payoption_next', 'local_debt', (object) [
+                    'amount' => manager::format_amount($option['amount'], $currency),
+                    'date' => userdate($option['duedate'], get_string('strftimedate', 'langconfig')),
+                ]);
+            } else {
+                $label = get_string('payoption_' . $key, 'local_debt', manager::format_amount($option['amount'], $currency));
+            }
+            $radios[] = $mform->createElement('radio', 'option', '', $label, $key);
+        }
+        $mform->addGroup($radios, 'optiongroup', get_string('amounttopay', 'local_debt'), \html_writer::empty_tag('br'), false);
+        $mform->setDefault('option', array_key_first($options));
+
+        if (isset($options[payment_request::OPTION_OTHER])) {
+            $other = $options[payment_request::OPTION_OTHER];
+            $mform->addElement('float', 'amount', get_string('otheramount', 'local_debt'));
+            $mform->setDefault('amount', $other['max']);
+            $mform->addHelpButton('amount', 'otheramount', 'local_debt');
+            $mform->hideIf('amount', 'option', 'neq', payment_request::OPTION_OTHER);
+            $mform->addElement('static', 'amountrange', '', get_string('amountrange', 'local_debt', (object) [
+                'min' => manager::format_amount($other['min'], $currency),
+                'max' => manager::format_amount($other['max'], $currency),
+            ]));
+            $mform->hideIf('amountrange', 'option', 'neq', payment_request::OPTION_OTHER);
+        }
 
         $this->add_action_buttons(false, get_string('continuetopayment', 'local_debt'));
     }
@@ -54,14 +76,34 @@ class pay_form extends \moodleform {
     #[\Override]
     public function validation($data, $files): array {
         $errors = parent::validation($data, $files);
-        $amount = (float) ($data['amount'] ?? 0);
-        $epsilon = 0.000005;
-        if (
-            !is_finite($amount) || $amount < $this->_customdata['minimum'] - $epsilon
-                || $amount > $this->_customdata['balance'] + $epsilon
-        ) {
-            $errors['amount'] = get_string('amountoutofrange', 'local_debt');
+        $options = $this->_customdata['options'];
+        $key = $data['option'] ?? '';
+        if (!isset($options[$key])) {
+            $errors['optiongroup'] = get_string('required');
+        } else if ($key === payment_request::OPTION_OTHER) {
+            $amount = (float) ($data['amount'] ?? 0);
+            $range = $options[$key];
+            if (!is_finite($amount) || $amount < $range['min'] - manager::EPSILON || $amount > $range['max'] + manager::EPSILON) {
+                $errors['amount'] = get_string('amountoutofrange', 'local_debt');
+            }
         }
         return $errors;
+    }
+
+    /**
+     * Returns the amount chosen in the submitted form.
+     *
+     * @return float|null Null when the form was not submitted or not valid.
+     */
+    public function get_amount(): ?float {
+        $data = $this->get_data();
+        if (!$data) {
+            return null;
+        }
+        $options = $this->_customdata['options'];
+        if ($data->option === payment_request::OPTION_OTHER) {
+            return (float) $data->amount;
+        }
+        return (float) $options[$data->option]['amount'];
     }
 }

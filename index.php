@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Lists users with a balance.
+ * Lists users who owe something.
  *
  * @package    local_debt
  * @copyright  2026 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
@@ -25,20 +25,20 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
-$includesettled = optional_param('settled', 0, PARAM_BOOL);
+use local_debt\fee;
+
+$overdueonly = optional_param('overdue', 0, PARAM_BOOL);
 $currency = optional_param('currency', '', PARAM_ALPHA);
+$feeid = optional_param('feeid', 0, PARAM_INT);
 $download = optional_param('download', '', PARAM_ALPHA);
 
-$params = ['settled' => (int) $includesettled];
-if ($currency !== '') {
-    $params['currency'] = $currency;
-}
+$params = array_filter(['overdue' => (int) $overdueonly, 'currency' => $currency, 'feeid' => $feeid]);
 $url = new moodle_url('/local/debt/index.php', $params);
 admin_externalpage_setup('local_debt_debtors', '', null, $url);
 $context = context_system::instance();
 require_capability('local/debt:view', $context);
 
-$table = new \local_debt\table\debtors('local_debt_debtors', (bool) $includesettled, $currency);
+$table = new \local_debt\table\debtors('local_debt_debtors', (bool) $overdueonly, $currency, $feeid);
 $table->define_baseurl($url);
 $table->is_downloadable(true);
 $table->show_download_buttons_at([TABLE_P_BOTTOM]);
@@ -60,25 +60,36 @@ if (has_capability('local/debt:manage', $context)) {
     );
 }
 
-$currencies = $DB->get_fieldset_sql('SELECT DISTINCT currency FROM {local_debt} ORDER BY currency');
+// Filters. Each one keeps the others.
+$without = fn(string $name) => new moodle_url('/local/debt/index.php', array_diff_key($params, [$name => 1]));
+$filters = [];
+$fees = [];
+foreach (fee::get_all() as $fee) {
+    $fees[$fee->id] = format_string($fee->name);
+}
+if ($fees) {
+    $select = new single_select($without('feeid'), 'feeid', $fees, $feeid, ['' => get_string('allfees', 'local_debt')]);
+    $select->set_label(get_string('fee', 'local_debt'));
+    $filters[] = $OUTPUT->render($select);
+}
+$currencies = $DB->get_fieldset_sql('SELECT DISTINCT currency FROM {local_debt_item} ORDER BY currency');
 if (count($currencies) > 1) {
-    $options = array_combine($currencies, $currencies);
     $select = new single_select(
-        new moodle_url('/local/debt/index.php', ['settled' => (int) $includesettled]),
+        $without('currency'),
         'currency',
-        $options,
+        array_combine($currencies, $currencies),
         $currency,
         ['' => get_string('allcurrencies', 'local_debt')]
     );
     $select->set_label(get_string('currency', 'local_debt'));
-    echo $OUTPUT->render($select);
+    $filters[] = $OUTPUT->render($select);
 }
-
-$toggle = new moodle_url($url, ['settled' => $includesettled ? 0 : 1]);
-echo html_writer::div(html_writer::link(
-    $toggle,
-    get_string($includesettled ? 'hidesettled' : 'showsettled', 'local_debt')
-), 'my-3');
+$show = [0 => get_string('showall', 'local_debt'), 1 => get_string('showoverdue', 'local_debt')];
+$select = new single_select($without('overdue'), 'overdue', $show, (int) $overdueonly, null);
+$select->set_label(get_string('show'));
+$filters[] = $OUTPUT->render($select);
+$filters = array_map(fn($filter) => html_writer::div($filter, 'mr-4 me-4 mb-2'), $filters);
+echo html_writer::div(implode('', $filters), 'd-flex flex-wrap my-3');
 
 $table->out(50, true);
 

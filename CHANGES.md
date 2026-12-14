@@ -2,6 +2,31 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [2.0.0] - 2026-12-14
+
+### Added
+- Fees: an amount in one or more instalments, due on fixed dates or a number of days after each user joins.
+- Automatic charging of fees to the members of a cohort or to the users with a role in a course, including
+  users who join later. Nobody is charged the same fee twice.
+- Items with due dates: what a user owes is now a list of items instead of a single balance. Payments are
+  applied to the items that fall due first.
+- Grace period setting: users are blocked only when a payment is overdue for longer than the grace period.
+- Reminders before a due date and a notice when a payment is overdue (new message provider).
+- Payment page: choose to pay what is due now or the next instalment, the whole balance, or another amount.
+- Managers can edit, waive or cancel single items, and charge one user directly from their page.
+- Balances list: overdue amount, first due date, and filters by fee and overdue only.
+- Scheduled tasks to charge fees to users missed by events and to send reminders.
+
+### Changed
+- Users who owe something that is not due yet keep access to their courses.
+- Charging from Bulk user actions charges a fee or a one-off amount with a due date. The "replace the
+  balance" and "only users without a balance" modes are gone; fees are never charged twice instead.
+- "Allow partial payments" is now "Allow other amounts": users can always pay what is due.
+
+### Upgrade notes
+- Each outstanding balance becomes one item, "Opening balance", that is already due, so nobody gains or
+  loses access. Its history is kept.
+
 ## [1.0.0] - 2026-12-13
 
 First public release (beta). Rewrite of the earlier development versions.

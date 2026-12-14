@@ -224,7 +224,7 @@ class access {
             }
             $context = context_course::instance($courseid, IGNORE_MISSING);
         }
-        if (!$context || !manager::has_debt($userid)) {
+        if (!$context || !manager::has_overdue_debt($userid)) {
             return false;
         }
         return !self::is_exempt($userid, $context);
@@ -272,7 +272,7 @@ class access {
             return;
         }
         $userid = (int) $USER->id;
-        if (!manager::has_debt($userid)) {
+        if (!manager::has_overdue_debt($userid)) {
             return;
         }
 
@@ -330,7 +330,7 @@ class access {
             return;
         }
         $userid = (int) $USER->id;
-        if (manager::has_debt($userid) && !self::is_exempt($userid)) {
+        if (manager::has_overdue_debt($userid) && !self::is_exempt($userid)) {
             throw new \moodle_exception('accessblocked', 'local_debt', self::get_pay_url());
         }
     }

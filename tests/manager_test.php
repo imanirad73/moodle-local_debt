@@ -17,7 +17,7 @@
 namespace local_debt;
 
 /**
- * Tests for the balance manager.
+ * Tests for the manager of what users owe.
  *
  * @package    local_debt
  * @category   test
@@ -34,127 +34,166 @@ final class manager_test extends \advanced_testcase {
         set_config('notifyusers', 0, 'local_debt');
     }
 
-    public function test_charge_creates_balance_and_ledger_entry(): void {
+    public function test_create_item_writes_item_and_ledger_entry(): void {
         global $DB;
         $admin = get_admin();
         $this->setUser($admin);
         $user = $this->getDataGenerator()->create_user();
+        $due = time() + 10 * DAYSECS;
 
         $this->assertFalse(manager::has_debt($user->id));
-        $changed = manager::charge($user->id, 150.5, 'USD', manager::MODE_ADD, 'Tuition');
+        $item = manager::create_item($user->id, 'Books', 150.5, 'USD', $due, 'Term 1');
 
-        $this->assertTrue($changed);
+        $this->assertSame('Books', $item->title);
+        $this->assertEquals(manager::STATUS_OPEN, $item->status);
         $this->assertEqualsWithDelta(150.5, manager::get_balance($user->id, 'USD'), 0.00001);
         $this->assertTrue(manager::has_debt($user->id));
+        $this->assertFalse(manager::has_overdue_debt($user->id));
+        $this->assertSame($due, manager::get_first_due_date($user->id));
 
-        $txns = $DB->get_records('local_debt_txn', ['userid' => $user->id]);
-        $this->assertCount(1, $txns);
-        $txn = reset($txns);
+        $txn = $DB->get_record('local_debt_txn', ['userid' => $user->id], '*', MUST_EXIST);
         $this->assertSame(manager::TXN_CHARGE, $txn->type);
+        $this->assertEquals($item->id, $txn->itemid);
         $this->assertEqualsWithDelta(150.5, (float) $txn->amount, 0.00001);
         $this->assertEqualsWithDelta(150.5, (float) $txn->balance, 0.00001);
-        $this->assertSame('Tuition', $txn->note);
+        $this->assertSame('Term 1', $txn->note);
         $this->assertEquals($admin->id, $txn->usermodified);
     }
 
-    public function test_charge_add_mode_accumulates(): void {
+    public function test_create_item_rejects_bad_arguments(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
-        manager::charge($user->id, 25.25, 'USD', manager::MODE_ADD);
-        $this->assertEqualsWithDelta(125.25, manager::get_balance($user->id, 'USD'), 0.00001);
+        foreach ([[0, 'USD', 'A'], [-1, 'USD', 'A'], [10, 'XYZ', 'A'], [10, 'USD', ' ']] as [$amount, $currency, $title]) {
+            try {
+                manager::create_item($user->id, $title, $amount, $currency, time());
+                $this->fail('Expected an exception');
+            } catch (\coding_exception $e) {
+                $this->assertFalse(manager::has_debt($user->id));
+            }
+        }
     }
 
-    public function test_charge_set_mode_replaces(): void {
-        global $DB;
+    public function test_get_balances_splits_due_and_overdue(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
-        manager::charge($user->id, 40, 'USD', manager::MODE_SET);
-
-        $this->assertEqualsWithDelta(40, manager::get_balance($user->id, 'USD'), 0.00001);
-        $last = $DB->get_records('local_debt_txn', ['userid' => $user->id], 'id DESC', '*', 0, 1);
-        $this->assertSame(manager::TXN_SET, reset($last)->type);
-    }
-
-    public function test_charge_set_mode_to_zero_clears_debt(): void {
-        $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
-        manager::charge($user->id, 0, 'USD', manager::MODE_SET);
-        $this->assertFalse(manager::has_debt($user->id));
-    }
-
-    public function test_charge_ifnone_mode_skips_users_with_balance(): void {
-        $user1 = $this->getDataGenerator()->create_user();
-        $user2 = $this->getDataGenerator()->create_user();
-        manager::charge($user1->id, 100, 'USD');
-
-        $this->assertFalse(manager::charge($user1->id, 70, 'USD', manager::MODE_IFNONE));
-        $this->assertTrue(manager::charge($user2->id, 70, 'USD', manager::MODE_IFNONE));
-
-        $this->assertEqualsWithDelta(100, manager::get_balance($user1->id, 'USD'), 0.00001);
-        $this->assertEqualsWithDelta(70, manager::get_balance($user2->id, 'USD'), 0.00001);
-    }
-
-    public function test_charge_rejects_non_positive_amount(): void {
-        $user = $this->getDataGenerator()->create_user();
-        $this->expectException(\coding_exception::class);
-        manager::charge($user->id, 0, 'USD');
-    }
-
-    public function test_charge_rejects_unknown_currency(): void {
-        $user = $this->getDataGenerator()->create_user();
-        $this->expectException(\coding_exception::class);
-        manager::charge($user->id, 10, 'XYZ');
-    }
-
-    public function test_balances_are_kept_per_currency(): void {
-        $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 10, 'USD');
-        manager::charge($user->id, 2000000, 'IRR');
+        $now = time();
+        manager::create_item($user->id, 'Old', 10, 'USD', $now - 3 * DAYSECS);
+        manager::create_item($user->id, 'Today', 20, 'USD', $now - HOURSECS);
+        manager::create_item($user->id, 'Later', 40, 'USD', $now + 5 * DAYSECS);
+        manager::create_item($user->id, 'Fees', 2000000, 'IRR', $now + DAYSECS);
 
         $balances = manager::get_balances($user->id);
-        $this->assertEqualsCanonicalizing(['USD', 'IRR'], array_keys($balances));
-        $this->assertEqualsWithDelta(2000000, manager::get_balance($user->id, 'IRR'), 0.00001);
-
-        manager::waive($user->id, 'USD');
-        $this->assertTrue(manager::has_debt($user->id));
-        $this->assertSame(['IRR'], array_keys(manager::get_balances($user->id)));
+        $this->assertSame(['IRR', 'USD'], array_keys($balances));
+        $usd = $balances['USD'];
+        $this->assertEqualsWithDelta(70, $usd->amount, 0.00001);
+        $this->assertEqualsWithDelta(30, $usd->due, 0.00001);
+        $this->assertEqualsWithDelta(10, $usd->overdue, 0.00001);
+        $this->assertSame($now - 3 * DAYSECS, $usd->nextdue);
+        $this->assertEqualsWithDelta(0, $balances['IRR']->due, 0.00001);
     }
 
-    public function test_record_payment_reduces_balance_and_never_goes_below_zero(): void {
+    public function test_payment_is_applied_to_items_falling_due_first(): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $now = time();
+        $second = manager::create_item($user->id, 'Second', 100, 'USD', $now + 30 * DAYSECS);
+        $first = manager::create_item($user->id, 'First', 100, 'USD', $now - 5 * DAYSECS);
+        $third = manager::create_item($user->id, 'Third', 100, 'USD', $now + 60 * DAYSECS);
+        $this->assertTrue(manager::has_overdue_debt($user->id));
 
-        manager::record_payment($user->id, 30, 'USD');
-        $this->assertEqualsWithDelta(70, manager::get_balance($user->id, 'USD'), 0.00001);
-        $this->assertTrue(manager::has_debt($user->id));
+        manager::record_payment($user->id, 150, 'USD');
+        $this->assertEquals(manager::STATUS_PAID, manager::get_item($first->id)->status);
+        $this->assertEqualsWithDelta(50, (float) manager::get_item($second->id)->paid, 0.00001);
+        $this->assertEquals(manager::STATUS_OPEN, manager::get_item($second->id)->status);
+        $this->assertEqualsWithDelta(0, (float) manager::get_item($third->id)->paid, 0.00001);
+        $this->assertEqualsWithDelta(150, manager::get_balance($user->id, 'USD'), 0.00001);
+        $this->assertFalse(manager::has_overdue_debt($user->id));
+        $this->assertSame($now + 30 * DAYSECS, manager::get_first_due_date($user->id));
 
-        $txn = manager::record_payment($user->id, 90, 'USD', 42);
-        $this->assertEqualsWithDelta(0, manager::get_balance($user->id, 'USD'), 0.00001);
-        $this->assertFalse(manager::has_debt($user->id));
+        // An online payment larger than the balance clears everything; the ledger keeps the real amount.
+        $txn = manager::record_payment($user->id, 200, 'USD', 42);
         $this->assertSame(manager::TXN_PAYMENT, $txn->type);
         $this->assertEquals(42, $txn->paymentid);
-        $this->assertEqualsWithDelta(90, (float) $txn->amount, 0.00001);
-
-        $manual = $DB->count_records('local_debt_txn', ['userid' => $user->id, 'type' => manager::TXN_MANUALPAYMENT]);
-        $this->assertEquals(1, $manual);
-    }
-
-    public function test_waive_clears_balance(): void {
-        $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
-
-        $this->assertTrue(manager::waive($user->id, 'USD', 'Scholarship'));
+        $this->assertEqualsWithDelta(200, (float) $txn->amount, 0.00001);
+        $this->assertEqualsWithDelta(0, (float) $txn->balance, 0.00001);
         $this->assertFalse(manager::has_debt($user->id));
-        $this->assertFalse(manager::waive($user->id, 'USD'));
+        $this->assertEquals(1, $DB->count_records('local_debt_txn', ['userid' => $user->id, 'type' => manager::TXN_MANUALPAYMENT]));
     }
 
-    public function test_has_debt_cache_is_invalidated_on_change(): void {
+    public function test_update_item(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($user->id, 'Tuition', 100, 'USD', time() - 5 * DAYSECS);
+        manager::record_payment($user->id, 30, 'USD');
+        $this->assertTrue(manager::has_overdue_debt($user->id));
+
+        $later = time() + 10 * DAYSECS;
+        manager::update_item($item->id, 'Tuition, discounted', 80, $later, 'Sibling discount');
+        $item = manager::get_item($item->id);
+        $this->assertSame('Tuition, discounted', $item->title);
+        $this->assertEqualsWithDelta(50, manager::get_balance($user->id, 'USD'), 0.00001);
+        $this->assertFalse(manager::has_overdue_debt($user->id));
+
+        $txn = $DB->get_record('local_debt_txn', ['itemid' => $item->id, 'type' => manager::TXN_EDIT], '*', MUST_EXIST);
+        $this->assertEqualsWithDelta(-20, (float) $txn->amount, 0.00001);
+        $this->assertSame('Sibling discount', $txn->note);
+
+        // Lowering the amount to what was paid settles the item.
+        manager::update_item($item->id, 'Tuition', 30, $later);
+        $this->assertEquals(manager::STATUS_PAID, manager::get_item($item->id)->status);
+        $this->assertFalse(manager::has_debt($user->id));
+    }
+
+    public function test_update_item_refuses_amount_below_paid(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($user->id, 'Tuition', 100, 'USD', time());
+        manager::record_payment($user->id, 30, 'USD');
+        $this->expectException(\moodle_exception::class);
+        manager::update_item($item->id, 'Tuition', 20, time());
+    }
+
+    public function test_waive_and_cancel_items(): void {
+        global $DB;
+        $user = $this->getDataGenerator()->create_user();
+        $paidpart = manager::create_item($user->id, 'Tuition', 100, 'USD', time() - 5 * DAYSECS);
+        $mistake = manager::create_item($user->id, 'Trip', 40, 'USD', time() + DAYSECS);
+        manager::record_payment($user->id, 30, 'USD');
+
+        $this->assertTrue(manager::waive_item($paidpart->id, 'Scholarship'));
+        $this->assertFalse(manager::waive_item($paidpart->id));
+        $this->assertEquals(manager::STATUS_WAIVED, manager::get_item($paidpart->id)->status);
+        $txn = $DB->get_record('local_debt_txn', ['itemid' => $paidpart->id, 'type' => manager::TXN_WAIVE], '*', MUST_EXIST);
+        $this->assertEqualsWithDelta(70, (float) $txn->amount, 0.00001);
+        $this->assertFalse(manager::has_overdue_debt($user->id));
+
+        $this->assertTrue(manager::cancel_item($mistake->id, 'Charged twice'));
+        $this->assertEquals(manager::STATUS_CANCELLED, manager::get_item($mistake->id)->status);
+        $this->assertFalse(manager::has_debt($user->id));
+    }
+
+    public function test_cancel_refuses_partly_paid_item(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $item = manager::create_item($user->id, 'Tuition', 100, 'USD', time());
+        manager::record_payment($user->id, 10, 'USD');
+        $this->expectException(\moodle_exception::class);
+        manager::cancel_item($item->id);
+    }
+
+    public function test_block_time_follows_grace_period(): void {
+        $due = make_timestamp(2026, 10, 1);
+        $this->assertSame($due + DAYSECS, manager::get_block_time($due));
+        set_config('gracedays', 5, 'local_debt');
+        $this->assertSame($due + 6 * DAYSECS, manager::get_block_time($due));
+        $this->assertFalse(manager::is_overdue($due, $due + DAYSECS - 1));
+        $this->assertTrue(manager::is_overdue($due, $due + DAYSECS));
+    }
+
+    public function test_cache_is_invalidated_on_change(): void {
         $user = $this->getDataGenerator()->create_user();
         // Prime the cache with "no debt".
         $this->assertFalse(manager::has_debt($user->id));
-        manager::charge($user->id, 5, 'USD');
-        $this->assertTrue(manager::has_debt($user->id));
+        $item = manager::create_item($user->id, 'Books', 5, 'USD', time() - 3 * DAYSECS);
+        $this->assertTrue(manager::has_overdue_debt($user->id));
+        manager::update_item($item->id, 'Books', 5, time() + 3 * DAYSECS);
+        $this->assertFalse(manager::has_overdue_debt($user->id));
         manager::record_payment($user->id, 5, 'USD');
         $this->assertFalse(manager::has_debt($user->id));
     }
@@ -163,7 +202,7 @@ final class manager_test extends \advanced_testcase {
         $user = $this->getDataGenerator()->create_user();
         $sink = $this->redirectEvents();
 
-        manager::charge($user->id, 50, 'USD');
+        manager::create_item($user->id, 'Books', 50, 'USD', time());
         manager::record_payment($user->id, 20, 'USD', 7);
 
         $events = $sink->get_events();
@@ -184,12 +223,14 @@ final class manager_test extends \advanced_testcase {
         $user = $this->getDataGenerator()->create_user();
 
         $sink = $this->redirectMessages();
-        manager::charge($user->id, 50, 'USD');
+        manager::create_item($user->id, 'Books', 50, 'USD', time());
         $this->assertCount(0, $sink->get_messages());
 
         set_config('notifyusers', 1, 'local_debt');
-        manager::charge($user->id, 50, 'USD');
+        $item = manager::create_item($user->id, 'Trip', 50, 'USD', time());
         manager::record_payment($user->id, 10, 'USD');
+        // Changes made by managers to items are not notified.
+        manager::update_item($item->id, 'Trip', 60, time());
         $messages = $sink->get_messages();
         $sink->close();
 
@@ -197,5 +238,6 @@ final class manager_test extends \advanced_testcase {
         $this->assertEquals($user->id, $messages[0]->useridto);
         $this->assertSame('local_debt', $messages[0]->component);
         $this->assertSame('balanceupdated', $messages[0]->eventtype);
+        $this->assertStringContainsString('Trip', $messages[0]->fullmessage);
     }
 }

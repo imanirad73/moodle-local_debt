@@ -4,28 +4,37 @@
 > **Beta release (MATURITY_BETA).** The plugin is feature-complete and being tested.
 > Try it on a test site first and report any problems in the [issue tracker](https://github.com/imanirad73/moodle-local_debt/issues).
 
-Charge users an amount (for example tuition) and block their access to courses until they pay it.
-Users pay online through any Moodle payment gateway, in one go or in instalments, and get access back
-as soon as the balance is settled.
+Define tuition and other fees, charge them to students in instalments with due dates, and block access
+to courses only when a payment is overdue. Students pay online through any Moodle payment gateway and get
+access back as soon as what is due is paid.
 
 ## Features
 
-- Charge many users at once from *Bulk user actions*: add to their balance, replace it, or charge only
-  users who do not owe anything yet.
-- One balance per user and currency. Each charge can use any currency; the site setting gives the default.
-- Users with an outstanding balance are sent to a payment page from every course, activity and
-  site page. The dashboard, their profile, login, site policies and the payment pages stay open
-  (the list of open pages is configurable). Web services and the Moodle app are restricted in the same
-  way: only login, payment, policy and notification functions keep working.
+- **Fees with instalments.** A fee is an amount in one or more instalments. Instalments fall due either on
+  fixed dates, the same for everybody (a school year), or a number of days after each student joins
+  (courses that start whenever a student enrols).
+- **Automatic charging.** A fee can be charged to the members of a cohort or to the users with a role in a
+  course (for example the students of a course). People who join later are charged when they join.
+  Nobody is charged the same fee twice.
+- **Charging by hand.** Charge a fee or a one-off amount (books, a trip) to one user, or to many users at once
+  from *Bulk user actions*.
+- **Blocking only when overdue.** Users are blocked when a payment is past its due date, after an optional
+  grace period, not as soon as they owe something. They are sent to a payment page from every course,
+  activity and site page; the dashboard, their profile, login, site policies and the payment pages stay
+  open (the list of open pages is configurable). Web services and the Moodle app are restricted in the
+  same way.
 - Teachers keep access to the courses they teach, and managers and site administrators are never
   blocked (capability `local/debt:exempt`).
-- Online payment through Moodle's payment subsystem, so it works with every installed payment gateway.
-  Only gateways that support the currency of the balance are offered.
-- Optional partial payments (instalments) with a minimum percentage per payment.
-- Managers can record payments received offline, set or waive a balance, and see the full history
-  of every balance, with who changed it and why.
-- List of all balances with filters and CSV/Excel download.
-- Notifications to users when they are charged or a payment is recorded.
+- **Online payment** through Moodle's payment subsystem, so it works with every installed payment gateway.
+  Students choose to pay what is due now (or the next instalment), the whole balance, or, if allowed,
+  another amount. Payments are applied to the instalments that fall due first.
+- **Simple tools for the finance office:** record payments received offline (cash, bank transfer), and edit,
+  waive (discount, scholarship) or cancel (charged by mistake) a single item. Every change is kept in a
+  history with who made it and why.
+- List of everybody who owes something, filtered by fee, currency or overdue only, with CSV/Excel download.
+- Notifications when users are charged or a payment is recorded, reminders before a due date and a notice
+  when a payment is overdue.
+- Several currencies: each fee or charge has its own currency; the site setting gives the default.
 - Events for every change, for logs and reports.
 
 ## Requirements
@@ -59,13 +68,16 @@ Settings are in *Site administration → Users → Debt → Settings*.
 
 | Setting | Description |
 |---|---|
-| Block access | Turns blocking on or off. When off, balances are kept and can still be paid. |
-| Pages open to debtors | Pages a user with a balance can still open, one path per line (`/my/`, `/user/profile.php`, …). A path ending in `*` matches every page under it. Login, site policies, the payment pages, contacting site support and data privacy requests are always open. |
+| Block access | Turns blocking on or off. When off, what users owe is kept and can still be paid. |
+| Grace period | How many days after a due date users keep access before they are blocked. |
+| Pages open to debtors | Pages a blocked user can still open, one path per line (`/my/`, `/user/profile.php`, …). A path ending in `*` matches every page under it. Login, site policies, the payment pages, contacting site support and data privacy requests are always open. |
 | Notify users | Send a notification when a user is charged or a payment is recorded. |
-| Currency | Currency proposed when charging users. |
+| Remind users before a due date | Send a reminder this many days before a payment falls due. |
+| Tell users when a payment is overdue | Send a notification once when a due date has passed. |
+| Currency | Currency proposed for new fees and charges. |
 | Payment account | Account whose gateways are offered for online payment. Without one, users are asked to contact the site administration. |
-| Allow partial payments | Let users choose how much to pay each time. |
-| Minimum payment | Smallest part of the balance (in %) a user can pay at once. |
+| Allow other amounts | Besides what is due and the whole balance, let users enter the amount they pay. |
+| Minimum payment | Smallest part of the balance (in %) a user can pay when entering another amount. |
 | Message on the payment page | Text shown on the payment page, for example bank transfer details or office hours. |
 
 To pay online, create a payment account in *Site administration → General → Payments → Payment accounts*,
@@ -73,37 +85,57 @@ enable a gateway for it and select it in the plugin settings.
 
 ## Usage
 
-### Charging users
+### Defining a fee
 
-1. Go to *Site administration → Users → Bulk user actions* and select the users.
-2. Choose **Charge users** in the *Debt* group of the action menu.
-3. Enter the amount, currency and a note (for example "Tuition, autumn term") and choose what happens
-   to users who already have a balance.
+1. Go to *Site administration → Users → Debt → Fees* and press **Add a fee**.
+2. Give it a name that students will see, for example "Tuition 2027, grade 10", and choose the currency.
+3. Choose how instalments fall due:
+   - **On fixed dates** for a school year: enter the amount and due date of each instalment.
+     Students who join late owe the instalments that are already due at once.
+   - **A number of days after each user joins** for courses: enter the amount of each instalment and
+     after how many days it falls due (0 = when the student joins).
+4. Choose who is charged automatically: the members of a cohort, the users with a role in a course
+   (Student by default), or nobody (you charge it by hand).
+5. Save. Everybody who matches is charged at once, and those who join later are charged when they join.
 
-### Managing a balance
+Once users have been charged a fee, its currency and instalments are locked. To stop charging new users,
+make the fee inactive; what users already owe is kept.
 
-*Site administration → Users → Debt → Balances* lists every outstanding balance. Open a user to:
+### Charging by hand
 
-- add a charge,
-- record a payment received offline (cash, bank transfer),
-- set the balance to a new amount,
-- waive the whole balance,
+- One user: open the user from *Debt → Balances* (or *Outstanding balance* on their profile) and press
+  **Charge**.
+- Many users: select them in *Site administration → Users → Bulk user actions* and choose
+  **Charge users** in the *Debt* group.
 
-and to see the history of all changes. The balance is also shown on the user's profile.
+Choose a fee, or a one-off amount with what it is for, its currency and due date.
 
-### For users
+### Handling payments and changes
 
-A user with a balance who opens a course is taken to *Outstanding balance*, which shows what they owe.
-They choose the amount (when partial payments are allowed), press **Pay now** and complete the payment
-with one of the gateways. Access comes back right after the payment is confirmed.
+*Site administration → Users → Debt → Balances* lists everybody who owes something, with the overdue
+amount and the first due date. Open a user to:
+
+- **Record a payment** received offline. It is applied to the items that fall due first.
+- **Edit** an item: its title, amount or due date (for example to give more time).
+- **Waive** what is left on an item, for a discount or a scholarship.
+- **Cancel** an item that was charged by mistake (only when nothing has been paid on it).
+
+Every change asks for a note or reason and is kept in the history.
+
+### For students
+
+The *Outstanding balance* page lists what a student owes, with due dates, and says whether their courses
+are blocked or when they will be. A student who opens a course with a payment overdue is taken there.
+They choose how much to pay, press **Pay now** and complete the payment with one of the gateways. Access
+comes back right after the payment is confirmed.
 
 ## Capabilities
 
 | Capability | Description | Default roles |
 |---|---|---|
-| `local/debt:view` | View balances and their history | Manager |
-| `local/debt:manage` | Charge users and change balances | Manager |
-| `local/debt:exempt` | Keep access while having an outstanding balance. Checked in each course, so a teacher keeps access to the courses they teach but not to the courses they study in. | Manager, Teacher, Non-editing teacher |
+| `local/debt:view` | View fees, balances and their history | Manager |
+| `local/debt:manage` | Define fees, charge users, record payments and change what users owe | Manager |
+| `local/debt:exempt` | Keep access while having an overdue payment. Checked in each course, so a teacher keeps access to the courses they teach but not to the courses they study in. | Manager, Teacher, Non-editing teacher |
 
 Site administrators are always exempt.
 
@@ -111,12 +143,15 @@ Site administrators are always exempt.
 
 | Task | Default schedule | Purpose |
 |---|---|---|
+| Charge fees to new cohort members and course users (`\local_debt\task\sync_fees`) | Hourly | Users are normally charged when they join; this catches anybody added in a way that triggers no event. |
+| Send payment reminders (`\local_debt\task\send_reminders`) | Daily at 08:xx | Reminds users before a due date and tells them when a payment is overdue, once per item. |
 | Delete unpaid payment requests (`\local_debt\task\cleanup_payment_requests`) | Daily at 03:xx | Removes amounts users chose to pay but never paid, after 7 days. |
 
 ## Privacy
 
-The plugin stores, for each user, their balance per currency, the history of changes to it (amount,
-note and the user who made the change) and the amounts they chose to pay online. Online payments
+The plugin stores, for each user, the items they owe (what for, amount, amount paid, due date and status),
+the history of changes to them (amount, note and the user who made the change) and the amounts they chose
+to pay online. For fees it stores the user who last changed them. Online payments
 themselves are stored by Moodle's payment subsystem.
 
 It implements the Moodle Privacy API, so this data can be exported and deleted through the
@@ -132,10 +167,13 @@ Further translations are welcome via [AMOS](https://lang.moodle.org/).
 Replace the plugin folder with the new version (or `git pull`) and visit
 *Site administration → Notifications*. See [CHANGES.md](CHANGES.md) for what changed.
 
+When upgrading from 1.x, each outstanding balance becomes one item called "Opening balance" that is
+already due, so nobody gains or loses access. Fees can then be defined for what users are charged next.
+
 ## Uninstalling
 
-*Site administration → Plugins → Plugins overview → Uninstall*. All balances, their history and
-pending payment requests are deleted. Payment records kept by the payment subsystem are not removed.
+*Site administration → Plugins → Plugins overview → Uninstall*. All fees, the items users owe,
+their history and pending payment requests are deleted. Payment records kept by the payment subsystem are not removed.
 
 ## Support and bug reports
 
@@ -147,6 +185,7 @@ For security issues, do not open a public issue — email airid73@gmail.com inst
 
 | Plugin version | Moodle versions |
 |---|---|
+| 2.0 | 4.5 – 5.3 |
 | 1.0 | 4.5 – 5.3 |
 
 ## Author

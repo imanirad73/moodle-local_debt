@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
 
 /**
- * Charges the users selected in the bulk user actions.
+ * Charges a fee or a one-off amount to one user, or to the users selected in the bulk user actions.
  *
  * @package    local_debt
  * @copyright  2025 Ali Imanirad <airid73@gmail.com> {@link https://imanirad.ir}
@@ -25,44 +25,68 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_debt\fee;
+use local_debt\form\charge_form;
 use local_debt\manager;
 
+$userid = optional_param('userid', 0, PARAM_INT);
 $returnurl = optional_param('returnurl', '', PARAM_LOCALURL);
 
-admin_externalpage_setup('userbulk', '', ['returnurl' => $returnurl], new moodle_url('/local/debt/charge.php'));
+if ($userid) {
+    $url = new moodle_url('/local/debt/charge.php', ['userid' => $userid]);
+    admin_externalpage_setup('local_debt_debtors', '', null, $url);
+    $user = $DB->get_record('user', ['id' => $userid, 'deleted' => 0], '*', MUST_EXIST);
+    if (isguestuser($user)) {
+        throw new moodle_exception('invaliduser');
+    }
+    $userids = [$userid];
+    $return = new moodle_url('/local/debt/user.php', ['id' => $userid]);
+    $who = fullname($user);
+    $PAGE->navbar->add($who, $return);
+} else {
+    $url = new moodle_url('/local/debt/charge.php', ['returnurl' => $returnurl]);
+    admin_externalpage_setup('userbulk', '', ['returnurl' => $returnurl], $url);
+    $return = new moodle_url($returnurl ?: '/admin/user/user_bulk.php');
+    if (empty($SESSION->bulk_users)) {
+        redirect($return);
+    }
+    [$insql, $params] = $DB->get_in_or_equal($SESSION->bulk_users);
+    $userids = $DB->get_fieldset_select(
+        'user',
+        'id',
+        "id {$insql} AND deleted = 0 AND id <> ?",
+        array_merge($params, [$CFG->siteguest])
+    );
+    $who = get_string('numusers', 'local_debt', count($userids));
+}
 require_capability('local/debt:manage', context_system::instance());
 
-$return = new moodle_url($returnurl ?: '/admin/user/user_bulk.php');
-if (empty($SESSION->bulk_users)) {
-    redirect($return);
-}
-
-[$insql, $params] = $DB->get_in_or_equal($SESSION->bulk_users);
-$userids = $DB->get_fieldset_select(
-    'user',
-    'id',
-    "id {$insql} AND deleted = 0 AND id <> ?",
-    array_merge($params, [$CFG->siteguest])
-);
-
-$PAGE->set_url(new moodle_url('/local/debt/charge.php', ['returnurl' => $returnurl]));
-$form = new \local_debt\form\charge_form($PAGE->url, ['count' => count($userids)]);
+$PAGE->set_url($url);
+$form = new charge_form($url, ['who' => $who]);
 
 if ($form->is_cancelled()) {
     redirect($return);
 } else if ($data = $form->get_data()) {
-    $changed = 0;
-    foreach ($userids as $userid) {
-        if (manager::charge((int) $userid, (float) $data->amount, $data->currency, $data->mode, trim($data->note))) {
-            $changed++;
+    $note = trim($data->note);
+    if ($data->type === charge_form::TYPE_FEE) {
+        $fee = fee::get((int) $data->feeid);
+        $charged = 0;
+        foreach ($userids as $id) {
+            if (fee::charge_user($fee, (int) $id, null, $note)) {
+                $charged++;
+            }
         }
+        $message = get_string('feecharged', 'local_debt', (object) [
+            'charged' => $charged,
+            'skipped' => count($userids) - $charged,
+        ]);
+    } else {
+        foreach ($userids as $id) {
+            manager::create_item((int) $id, $data->title, (float) $data->amount, $data->currency, (int) $data->duedate, $note);
+        }
+        $message = get_string('chargedusers', 'local_debt', count($userids));
     }
-    redirect(
-        $return,
-        get_string('chargedusers', 'local_debt', $changed),
-        null,
-        \core\output\notification::NOTIFY_SUCCESS
-    );
+    redirect($return, $message, null, \core\output\notification::NOTIFY_SUCCESS);
 }
 
 echo $OUTPUT->header();

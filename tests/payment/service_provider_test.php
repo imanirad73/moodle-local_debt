@@ -67,7 +67,7 @@ final class service_provider_test extends \advanced_testcase {
 
     public function test_get_payable_is_capped_by_balance(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 60);
 
         $payable = service_provider::get_payable('debt', $request->id);
@@ -90,7 +90,7 @@ final class service_provider_test extends \advanced_testcase {
 
     public function test_get_payable_fails_without_payment_account(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 60);
         set_config('paymentaccount', 0, 'local_debt');
         $this->expectException(\moodle_exception::class);
@@ -105,7 +105,7 @@ final class service_provider_test extends \advanced_testcase {
     public function test_deliver_order_applies_payment_once(): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 40);
         $paymentid = $this->create_payment($user->id, $request->id, 40);
 
@@ -125,7 +125,7 @@ final class service_provider_test extends \advanced_testcase {
 
     public function test_deliver_order_credits_recorded_payment_amount(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 40);
         // The balance changed after the request was made, so the gateway charged less.
         $paymentid = $this->create_payment($user->id, $request->id, 25);
@@ -137,7 +137,7 @@ final class service_provider_test extends \advanced_testcase {
     public function test_deliver_order_rejects_another_user(): void {
         $user = $this->getDataGenerator()->create_user();
         $other = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 40);
         $paymentid = $this->create_payment($other->id, $request->id, 40);
 
@@ -154,10 +154,6 @@ final class service_provider_test extends \advanced_testcase {
     }
 
     public function test_get_minimum_amount(): void {
-        set_config('allowpartial', 0, 'local_debt');
-        $this->assertEqualsWithDelta(200, payment_request::get_minimum_amount(200, 'USD'), 0.00001);
-
-        set_config('allowpartial', 1, 'local_debt');
         set_config('minpaymentpercent', 25, 'local_debt');
         $this->assertEqualsWithDelta(50, payment_request::get_minimum_amount(200, 'USD'), 0.00001);
 
@@ -166,6 +162,42 @@ final class service_provider_test extends \advanced_testcase {
         // Never more than the balance itself.
         set_config('minpaymentpercent', 100, 'local_debt');
         $this->assertEqualsWithDelta(200, payment_request::get_minimum_amount(200, 'USD'), 0.00001);
+    }
+
+    public function test_get_options(): void {
+        $user = $this->getDataGenerator()->create_user();
+        $debts = $this->getDataGenerator()->get_plugin_generator('local_debt');
+        set_config('allowpartial', 0, 'local_debt');
+
+        $this->assertSame([], payment_request::get_options($user->id, 'USD'));
+
+        // One item: only the whole balance.
+        $debts->charge($user->id, 100, 'USD');
+        $options = payment_request::get_options($user->id, 'USD');
+        $this->assertSame([payment_request::OPTION_ALL], array_keys($options));
+
+        // Another item not due yet: what is due now, or everything.
+        $next = time() + 20 * DAYSECS;
+        $debts->charge($user->id, 50, 'USD', $next);
+        $debts->charge($user->id, 70, 'USD', $next + 30 * DAYSECS);
+        $options = payment_request::get_options($user->id, 'USD');
+        $this->assertSame([payment_request::OPTION_DUE, payment_request::OPTION_ALL], array_keys($options));
+        $this->assertEqualsWithDelta(100, $options[payment_request::OPTION_DUE]['amount'], 0.00001);
+        $this->assertEqualsWithDelta(220, $options[payment_request::OPTION_ALL]['amount'], 0.00001);
+
+        // Nothing due: the next instalment, or everything.
+        manager::record_payment($user->id, 100, 'USD');
+        $options = payment_request::get_options($user->id, 'USD');
+        $this->assertSame([payment_request::OPTION_NEXT, payment_request::OPTION_ALL], array_keys($options));
+        $this->assertEqualsWithDelta(50, $options[payment_request::OPTION_NEXT]['amount'], 0.00001);
+        $this->assertSame($next, $options[payment_request::OPTION_NEXT]['duedate']);
+
+        // Other amounts, from the minimum share of the balance.
+        set_config('allowpartial', 1, 'local_debt');
+        set_config('minpaymentpercent', 10, 'local_debt');
+        $options = payment_request::get_options($user->id, 'USD');
+        $this->assertEqualsWithDelta(12, $options[payment_request::OPTION_OTHER]['min'], 0.00001);
+        $this->assertEqualsWithDelta(120, $options[payment_request::OPTION_OTHER]['max'], 0.00001);
     }
 
     public function test_get_account_id_requires_available_account(): void {
@@ -180,7 +212,7 @@ final class service_provider_test extends \advanced_testcase {
     public function test_get_payable_refuses_another_logged_in_user(): void {
         $user = $this->getDataGenerator()->create_user();
         $other = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 60);
 
         $this->setUser($user);
@@ -194,7 +226,7 @@ final class service_provider_test extends \advanced_testcase {
     public function test_second_delivery_with_another_payment_is_not_credited(): void {
         global $DB;
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         $request = payment_request::get_or_create($user->id, 'USD', 50);
         $payment1 = $this->create_payment($user->id, $request->id, 50);
         $payment2 = $this->create_payment($user->id, $request->id, 50);
@@ -212,7 +244,7 @@ final class service_provider_test extends \advanced_testcase {
 
     public function test_user_is_unblocked_after_paying_everything(): void {
         $user = $this->getDataGenerator()->create_user();
-        manager::charge($user->id, 100, 'USD');
+        $this->getDataGenerator()->get_plugin_generator('local_debt')->charge($user->id, 100, 'USD');
         // Cache the debt status, as a page load would.
         $this->assertTrue(manager::has_debt($user->id));
 

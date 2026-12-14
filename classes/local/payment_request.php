@@ -34,6 +34,18 @@ class payment_request {
     /** @var int Paid and applied to the balance. */
     public const STATUS_PAID = 1;
 
+    /** @var string Payment choice: what is due now. */
+    public const OPTION_DUE = 'due';
+
+    /** @var string Payment choice: the next instalment, when nothing is due yet. */
+    public const OPTION_NEXT = 'next';
+
+    /** @var string Payment choice: the whole balance. */
+    public const OPTION_ALL = 'all';
+
+    /** @var string Payment choice: an amount the user enters. */
+    public const OPTION_OTHER = 'other';
+
     /** @var string Payment area used with the payment subsystem. */
     public const PAYMENTAREA = 'debt';
 
@@ -84,20 +96,56 @@ class payment_request {
     }
 
     /**
-     * Returns the smallest amount the user may pay at once.
+     * Returns the smallest amount the user may pay when choosing the amount themselves.
      *
      * @param float $balance
      * @param string $currency
      * @return float
      */
     public static function get_minimum_amount(float $balance, string $currency): float {
-        if (!get_config('local_debt', 'allowpartial')) {
-            return $balance;
-        }
         $percent = max(0, min(100, (int) get_config('local_debt', 'minpaymentpercent')));
         $minimum = payment_helper::get_rounded_cost($balance * $percent / 100, $currency);
         $smallest = payment_helper::get_rounded_cost(0.01, $currency) ?: 1.0;
         return min($balance, max($minimum, $smallest));
+    }
+
+    /**
+     * Returns the amounts a user can choose to pay in a currency.
+     *
+     * The choices are what is due now (or, when nothing is due yet, the next instalment) and the whole balance. When
+     * partial payments are allowed, the user can also enter another amount.
+     *
+     * @param int $userid
+     * @param string $currency
+     * @return array Keyed by OPTION_ constant: amount, and duedate for the next instalment. The 'other' option has
+     *     min and max instead of amount.
+     */
+    public static function get_options(int $userid, string $currency): array {
+        $balances = manager::get_balances($userid);
+        if (!isset($balances[$currency])) {
+            return [];
+        }
+        $balance = $balances[$currency];
+        $total = round($balance->amount, 5);
+        $options = [];
+        if ($balance->due > manager::EPSILON && $balance->due < $total - manager::EPSILON) {
+            $options[self::OPTION_DUE] = ['amount' => round($balance->due, 5)];
+        } else if ($balance->due <= manager::EPSILON) {
+            $items = manager::get_items($userid, $currency);
+            $next = reset($items);
+            $remaining = manager::get_remaining($next);
+            if ($remaining < $total - manager::EPSILON) {
+                $options[self::OPTION_NEXT] = ['amount' => $remaining, 'duedate' => (int) $next->duedate];
+            }
+        }
+        $options[self::OPTION_ALL] = ['amount' => $total];
+        if (get_config('local_debt', 'allowpartial')) {
+            $minimum = self::get_minimum_amount($total, $currency);
+            if ($minimum < $total - manager::EPSILON) {
+                $options[self::OPTION_OTHER] = ['min' => $minimum, 'max' => $total];
+            }
+        }
+        return $options;
     }
 
     /**
