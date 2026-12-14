@@ -185,13 +185,38 @@ class fee_form extends \moodleform {
                 $data['instduedays'][$i] = (int) $instalment->duedays;
             }
         }
+        if (isset($data['latefeevalue'])) {
+            $data['latefeevalue'] = (float) $data['latefeevalue'];
+        }
         if (($fee->targettype ?? '') === fee::TARGET_COHORT) {
             $data['cohortid'] = $fee->targetid;
+            $this->add_cohort_option((int) $fee->targetid);
         } else if (($fee->targettype ?? '') === fee::TARGET_COURSE) {
             $data['courseid'] = $fee->targetid;
         }
         unset($data['instalments']);
         parent::set_data($data);
+    }
+
+    /**
+     * Makes the saved cohort selectable in the cohort field.
+     *
+     * The core cohort element only lists cohorts of parent contexts of its own context, which leaves out
+     * system cohorts when the element works in the system context, so the saved cohort is added here.
+     *
+     * @param int $cohortid
+     */
+    protected function add_cohort_option(int $cohortid): void {
+        global $DB;
+        $element = $this->_form->getElement('cohortid');
+        if (!$cohortid || $element->optionExists($cohortid)) {
+            return;
+        }
+        $cohort = $DB->get_record('cohort', ['id' => $cohortid], 'id, name, contextid');
+        if ($cohort) {
+            $context = \context::instance_by_id($cohort->contextid);
+            $element->addOption(format_string($cohort->name, true, ['context' => $context]), $cohort->id);
+        }
     }
 
     #[\Override]

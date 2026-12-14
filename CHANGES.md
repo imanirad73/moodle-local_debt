@@ -2,6 +2,12 @@
 
 All notable changes to this plugin are documented in this file.
 
+## [2.2.1] - 2026-12-14
+
+### Fixed
+- Editing a fee charged to a cohort showed an empty cohort field, and the late fee value was shown
+  with trailing zeros.
+
 ## [2.2.0] - 2026-12-14
 
 ### Added

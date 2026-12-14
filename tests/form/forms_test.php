@@ -161,4 +161,24 @@ final class forms_test extends \advanced_testcase {
         $this->assertArrayHasKey('latefeedays', $form->validation(['latefeedays' => -1] + $base, []));
         $this->assertEmpty($form->validation(['latefeetype' => fee::LATE_NONE, 'latefeevalue' => 0] + $base, []));
     }
+
+    public function test_fee_form_shows_saved_cohort_and_late_fee(): void {
+        global $PAGE;
+        $PAGE->set_url('/local/debt/fee.php');
+        $cohort = $this->getDataGenerator()->create_cohort(['name' => 'Class of 2027']);
+        $fee = $this->getDataGenerator()->get_plugin_generator('local_debt')->create_fee([
+            'targettype' => fee::TARGET_COHORT,
+            'targetid' => $cohort->id,
+            'latefeetype' => fee::LATE_PERCENT,
+            'latefeevalue' => 5,
+            'latefeedays' => 7,
+        ]);
+        $form = new fee_form(new \moodle_url('/local/debt/fee.php'), ['fee' => $fee]);
+        $form->set_data($fee);
+        $html = $form->render();
+
+        $this->assertMatchesRegularExpression('/<option value="' . $cohort->id . '" selected>Class of 2027<\/option>/', $html);
+        $this->assertEquals(1, preg_match('/<input[^>]*name="latefeevalue"[^>]*>/', $html, $matches));
+        $this->assertStringContainsString('value="5"', $matches[0]);
+    }
 }
